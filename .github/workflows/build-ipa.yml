@@ -63,7 +63,7 @@ jobs:
             -project Qingxia.xcodeproj \
             -scheme Qingxia \
             -configuration Release \
-            -destination 'generic/platform=iPadOS' \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
             -jobs 2 \
             CODE_SIGNING_ALLOWED=NO \
