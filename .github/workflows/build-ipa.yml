@@ -1,0 +1,80 @@
+name: Build Qingxia iPad IPA
+
+# 公开仓库：标准 macOS 运行器免费且不限分钟数。
+# 私有仓库：计入 GitHub 免费额度，超出后按量计费。
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    # macos-15 = arm64 M1, 3 CPU / 7GB RAM。若内存不够改用付费的 macos-15-xlarge。
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Select latest stable Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Verify toolchain
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Download KataGo b18 model (~98 MB)
+        run: |
+          set -euo pipefail
+          mkdir -p Qingxia/Resources
+          curl -L --retry 3 --fail \
+            -o Qingxia/Resources/kata1-b18c384nbt.bin.gz \
+            https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b18c384nbt-s9996604416-d4316597426.bin.gz
+          ls -lh Qingxia/Resources/
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      # 这里只生成未签名 .app，再手工打包成 IPA。
+      # Sideloadly / AltStore 会在 Windows 上用你的 Apple ID 重签，因此不需要
+      # 开发者账号、teamID 或 provisioning profile。
+      - name: Build unsigned iPadOS app and pack IPA
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Qingxia.xcodeproj \
+            -scheme Qingxia \
+            -configuration Release \
+            -destination 'generic/platform=iPadOS' \
+            -derivedDataPath build/DerivedData \
+            -jobs 2 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            build
+
+          APP="$(find build/DerivedData/Build/Products -maxdepth 3 -type d -name 'Qingxia.app' | head -1)"
+          test -n "$APP" || { echo "Qingxia.app not found"; exit 1; }
+
+          mkdir -p build/ipa/Payload
+          rm -rf build/ipa/Payload/Qingxia.app
+          cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry Qingxia-unsigned.ipa Payload)
+          ls -lh build/ipa/Qingxia-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qingxia-unsigned-ipa
+          path: build/ipa/Qingxia-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
