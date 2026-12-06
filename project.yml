@@ -83,6 +83,7 @@ targets:
           - "neuralnet/cuda*.h"
           - "neuralnet/opencl*.cpp"
           - "neuralnet/opencl*.h"
+          - "neuralnet/trtbackend.cpp"      # TensorRT（NVIDIA，iOS 用不到）
           # Eigen CPU 后端（依赖 Eigen，iPad 用 Metal，不需要）
           - neuralnet/eigenbackend.cpp
           # 命令行工具 / 测试 / 训练相关（iOS App 用不到，且带来额外依赖）
@@ -97,4 +98,8 @@ targets:
           - dataio/trainingwrite.cpp
           - program/selfplaymanager.cpp
       # 分析引擎命令（进程内桥接调用 MainCmds::analysis 所需）
+      # analysis.cpp 依赖 KataGoCommandLine (commandline.cpp) 与 Version (在 main.cpp 中)
       - path: katago/cpp/command/analysis.cpp
+      - path: katago/cpp/command/commandline.cpp
+      # main.cpp 提供 Version 类实现；其 main() 已在 CI patch 中改名，不会与 App 入口冲突
+      - path: katago/cpp/main.cpp

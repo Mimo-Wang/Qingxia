@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
-"""Patch KataGo v1.13.2-coreml1 Metal backend for iOS.
+"""Patch KataGo v1.13.2-coreml1 sources for iPadOS build.
 
-The upstream file `cpp/neuralnet/metalbackend.swift` uses macOS-only Metal APIs
-(MTLCopyAllDevices, isLowPower, isRemovable). iOS only exposes
-MTLCreateSystemDefaultDevice(). This script rewrites those spots so the
-backend compiles for iPadOS. It is idempotent (safe to run twice).
+Two fixes:
+  1) metalbackend.swift uses macOS-only Metal APIs (MTLCopyAllDevices,
+     isLowPower, isRemovable). iOS only exposes MTLCreateSystemDefaultDevice().
+  2) main.cpp defines the `Version` class methods required by analysis.cpp,
+     but also defines a `main()` that clashes with the SwiftUI app entry.
+     Rename `main()` so the file can compile as a source of Version symbols.
+
+Idempotent: safe to run more than once.
 """
 import sys
 from pathlib import Path
 
-path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("katago/cpp/neuralnet/metalbackend.swift")
-text = path.read_text(encoding="utf-8")
+ROOT = Path("katago/cpp")
+swift_path = ROOT / "neuralnet/metalbackend.swift"
+main_path = ROOT / "main.cpp"
+
+# ---------- 1) metalbackend.swift ----------
+text = swift_path.read_text(encoding="utf-8")
 orig = text
 
-# 1) printDevices(): replace macOS-only device enumeration + properties.
 old_print = '''        let devices = MTLCopyAllDevices()
 
         (0..<devices.count).forEach {
@@ -24,7 +31,6 @@ new_print = '''        if let device = MTLCreateSystemDefaultDevice() {
         }'''
 text = text.replace(old_print, new_print)
 
-# 2) init(descriptor:...): select the only available device on iOS.
 old_init = '''        let context = MetalComputeContext.getInstance()
         let devices = MTLCopyAllDevices()
 
@@ -42,15 +48,25 @@ new_init = '''        let context = MetalComputeContext.getInstance()
 text = text.replace(old_init, new_init)
 
 if text != orig:
-    path.write_text(text, encoding="utf-8")
+    swift_path.write_text(text, encoding="utf-8")
     print("Patched metalbackend.swift for iOS")
-else:
-    print("No changes (already patched or pattern not found)")
 
-# sanity check: no macOS-only API should remain
 remaining = [ln for ln in text.splitlines() if "MTLCopyAllDevices" in ln or "isLowPower" in ln or "isRemovable" in ln]
 if remaining:
-    print("WARNING: macOS-only API still present:")
+    print("WARNING: macOS-only Metal API still present:")
     for ln in remaining:
         print("  " + ln.strip())
     sys.exit(2)
+
+# ---------- 2) main.cpp: rename main() ----------
+mtext = main_path.read_text(encoding="utf-8")
+morig = mtext
+mtext = mtext.replace("int main(int argc, const char* const* argv)",
+                      "int katago_disabled_main(int argc, const char* const* argv)")
+if mtext != morig:
+    main_path.write_text(mtext, encoding="utf-8")
+    print("Renamed main() in main.cpp to katago_disabled_main")
+else:
+    print("main.cpp main() already renamed or pattern not found")
+
+print("iOS patch complete")

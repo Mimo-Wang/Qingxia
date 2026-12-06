@@ -28,10 +28,10 @@ jobs:
           test -f katago/cpp/main.cpp || { echo "KataGo source missing"; exit 1; }
           echo "KataGo source ready: $(git -C katago describe --tags --always)"
 
-      # KataGo 上游 Metal 后端含 macOS-only API（MTLCopyAllDevices / isLowPower），
-      # iOS 不可用。运行 patch 脚本改成默认设备。
-      - name: Patch Metal backend for iOS
-        run: python3 scripts/patch_ios_metal.py katago/cpp/neuralnet/metalbackend.swift
+      # KataGo 上游源码含 macOS-only Metal API，且 Version 符号在 main.cpp 中。
+      # patch 脚本：改写 Metal API 为默认设备 + 把 main() 改名以免与 App 入口冲突。
+      - name: Patch KataGo sources for iOS
+        run: python3 scripts/patch_ios_metal.py
 
       - name: Select latest stable Xcode
         uses: maxim-lobanov/setup-xcode@v1
