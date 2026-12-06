@@ -30,6 +30,11 @@ targets:
       HEADER_SEARCH_PATHS:
         - $(SRCROOT)/katago/cpp
         - $(SRCROOT)/katago/cpp/external
+        - $(SRCROOT)/katago/cpp/external/filesystem-1.5.8/include
+        - $(SRCROOT)/katago/cpp/external/half-2.2.0
+        - $(SRCROOT)/katago/cpp/external/nlohmann_json
+        - $(SRCROOT)/katago/cpp/external/tclap-1.2.2/include
+        - $(SRCROOT)/katago/cpp/external/httplib
       GCC_PREPROCESSOR_DEFINITIONS:
         - $(inherited)
       CODE_SIGNING_ALLOWED: NO
