@@ -50,8 +50,8 @@ enum GoCoords {
     }
 
     static func sgf(x: Int, y: Int) -> String {
-        let a = UnicodeScalar(UInt8(97 + x))!
-        let b = UnicodeScalar(UInt8(97 + y))!
+        let a = Character(UnicodeScalar(UInt8(97 + x)))
+        let b = Character(UnicodeScalar(UInt8(97 + y)))
         return String(a) + String(b)
     }
 
