@@ -279,7 +279,8 @@ enum SGF {
     }
 
     private static func multiPointProperty(_ key: String, in body: String, size: Int) -> [String] {
-        let pattern = "\(key)((?:\[[^\\]]*\])+)"
+        // 用拼接构造正则，避免 Swift 字符串中 \( 与 \[ 的转义歧义
+        let pattern = key + "((?:" + "\\[" + "[^\\]]*" + "\\]" + ")+)"
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)),
               let valueRange = Range(match.range(at: 1), in: body) else { return [] }

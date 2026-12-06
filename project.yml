@@ -78,6 +78,7 @@ targets:
           - main.cpp
           - "command/*.cpp"
           - tests
+          - xcode                # KataGo 的 Xcode 工程与 XCTest 测试文件，不编入 App
           - distributed
           - book
           - dataio/numpywrite.cpp
