@@ -75,10 +75,16 @@ targets:
           - "**/MIT"
           - "**/*.noauto"
           - "**/*.katabook"
-          # CUDA / HIP / OpenCL 后端（iOS 用不到）
+          # CUDA / HIP / OpenCL 后端（iOS 用不到，且依赖 CUDA SDK）
           - "**/*.cu"
           - "**/*.cuh"
           - "**/*.hip"
+          - "neuralnet/cuda*.cpp"
+          - "neuralnet/cuda*.h"
+          - "neuralnet/opencl*.cpp"
+          - "neuralnet/opencl*.h"
+          # Eigen CPU 后端（依赖 Eigen，iPad 用 Metal，不需要）
+          - neuralnet/eigenbackend.cpp
           # 命令行工具 / 测试 / 训练相关（iOS App 用不到，且带来额外依赖）
           - main.cpp
           - "command/*.cpp"
