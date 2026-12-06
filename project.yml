@@ -1,0 +1,81 @@
+# XcodeGen 工程描述：在云端 Mac 上执行 `xcodegen generate --spec project.yml`
+# 生成本地无需 Xcode 的 Qingxia.xcodeproj。
+# 这是“骨架”，第一次编译大概率需要按日志微调 excludes / 搜索路径 / 框架。
+name: Qingxia
+
+options:
+  bundleIdPrefix: com.example.qingxia
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+
+settings:
+  SWIFT_VERSION: 5.10
+  CLANG_ENABLE_MODULES: YES
+  CLANG_CXX_LANGUAGE_STANDARD: c++17
+  CLANG_CXX_LIBRARY: libc++
+  GCC_C_LANGUAGE_STANDARD: c11
+  OTHER_LDFLAGS:
+    - -lz
+
+targets:
+  Qingxia:
+    type: application
+    platform: iOS
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.qingxia.qingxia
+      IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+      TARGETED_DEVICE_FAMILY: "2"          # 1=iPhone, 2=iPad
+      SUPPORTED_PLATFORMS: iphoneos
+      SWIFT_OBJC_BRIDGING_HEADER: Qingxia/bridge/KataGoAnalysisBridgeObjC.h
+      SWIFT_OBJC_INTERFACE_HEADER_NAME: metalswift.h
+      HEADER_SEARCH_PATHS:
+        - $(SRCROOT)/katago/cpp
+        - $(SRCROOT)/katago/cpp/external
+      GCC_PREPROCESSOR_DEFINITIONS:
+        - $(inherited)
+      CODE_SIGNING_ALLOWED: NO
+      CODE_SIGN_IDENTITY: "-"
+    frameworks:
+      - SwiftUI
+      - Metal
+      - MetalPerformanceShaders
+      - MetalPerformanceShadersGraph
+      - CoreML
+      - libz.tbd
+    sources:
+      # ---- 我们自己的 App / 桥接 / 引擎封装 ----
+      - path: Qingxia/swift
+      - path: Qingxia/bridge
+      - path: Qingxia/config
+      - path: Qingxia/Resources     # 模型在 CI 中下载到这里，自动进 Copy Bundle Resources
+
+      # ---- KataGo C++ / Objective-C++ / Swift 后端源码 ----
+      # 谨慎包含：KataGo 原本是命令行工具，很多源文件（selfplay/distributed/tests）
+      # 在 iOS App 里既用不到也会带来额外依赖。按编译错误逐步收紧 excludes。
+      - path: katago/cpp
+        excludes:
+          - main.cpp
+          - command/analysis.cpp          # 下面单独重新加入，确保不被 glob 排除
+          - command/benchmark.cpp
+          - command/commandline.cpp
+          - command/contribute.cpp
+          - command/evalsgf.cpp
+          - command/gatekeeper.cpp
+          - command/genbook.cpp
+          - command/gputest.cpp
+          - command/gtp.cpp
+          - command/match.cpp
+          - command/misc.cpp
+          - command/runtests.cpp
+          - command/sandbox.cpp
+          - command/selfplay.cpp
+          - command/tune.cpp
+          - tests
+          - distributed
+          - book
+          - dataio/numpywrite.cpp
+          - dataio/poswriter.cpp
+          - dataio/trainingwrite.cpp
+          - program/selfplaymanager.cpp
+      - path: katago/cpp/command/analysis.cpp

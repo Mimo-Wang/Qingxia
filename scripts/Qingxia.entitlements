@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- b28/tf3 大模型 + nnCache 可能超过默认 App 内存上限。
+       该 entitlement 必须由 provisioning profile 授权；免费账号侧载时
+       AltStore/Sideloadly 是否保留它取决于重签策略，需实测。 -->
+  <key>com.apple.developer.kernel.increased-memory-limit</key>
+  <true/>
+  <key>com.apple.developer.kernel.extended-virtual-addressing</key>
+  <true/>
+</dict>
+</plist>

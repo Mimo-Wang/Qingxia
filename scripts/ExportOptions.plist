@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>method</key>
+  <string>ad-hoc</string>
+  <key>signingStyle</key>
+  <string>manual</string>
+  <key>stripSwiftSymbols</key>
+  <true/>
+  <key>uploadBitcode</key>
+  <false/>
+  <key>compileBitcode</key>
+  <false/>
+  <!-- 若使用自己的 Apple ID/团队，取消注释并填写 TEAMID：
+  <key>teamID</key>
+  <string>TEAMID</string>
+  <key>provisioningProfiles</key>
+  <dict>
+    <key>com.example.qingxia</key>
+    <string>你的 Ad Hoc 描述文件名称</string>
+  </dict>
+  -->
+</dict>
+</plist>

@@ -1,0 +1,311 @@
+import Foundation
+import SwiftUI
+import Combine
+
+enum HeatmapMode: String, CaseIterable, Identifiable {
+    case none
+    case ownership
+    case policy
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: return "关闭"
+        case .ownership: return "领地"
+        case .policy: return "策略"
+        }
+    }
+}
+
+struct WinratePoint: Identifiable {
+    let id: Int
+    let turn: Int
+    let black: Double
+}
+
+@MainActor
+final class GameStore: ObservableObject {
+    // MARK: - 设置
+    @Published var boardSize: Int = 19 {
+        didSet { resetGame() }
+    }
+    @Published var komi: Double = 7.5
+    @Published var rules: String = "chinese"
+    @Published var visitsPerMove: Int = 300
+    @Published var heatmap: HeatmapMode = .none {
+        didSet { requestAnalysis() }
+    }
+
+    // MARK: - 对局状态
+    @Published private(set) var position = GoPosition(size: 19)
+    @Published private(set) var moves: [GoMove] = []
+    @Published private(set) var selectedCandidate: MoveInfo?
+
+    // MARK: - 引擎状态
+    @Published private(set) var currentResponse: AnalysisResponse?
+    @Published private(set) var analysisByTurn: [Int: RootInfo] = [:]
+    @Published private(set) var logs: [String] = []
+    @Published private(set) var isEngineReady = false
+    @Published private(set) var engineError: String?
+    @Published var showSettings = false
+    @Published var showSGFImporter = false
+
+    private var engine: KataGoEngine?
+    private var activeID: String?
+    private var cancellables = Set<AnyCancellable>()
+
+    nonisolated init() {}
+
+    // MARK: - 派生数据
+
+    var nextColor: Stone { moves.count % 2 == 0 ? .black : .white }
+
+    var candidates: [MoveInfo] { currentResponse?.moveInfos ?? [] }
+
+    var ownership: [Double]? { currentResponse?.ownership }
+
+    var policy: [Double]? { currentResponse?.policy }
+
+    var currentRoot: RootInfo? { currentResponse?.rootInfo }
+
+    var currentTurn: Int { moves.count }
+
+    var winratePoints: [WinratePoint] {
+        analysisByTurn.keys
+            .filter { $0 <= moves.count }
+            .sorted()
+            .compactMap { turn in
+                guard let root = analysisByTurn[turn], let w = root.winrate else { return nil }
+                let black = root.currentPlayer?.uppercased() == "W" ? 1 - w : w
+                return WinratePoint(id: turn, turn: turn, black: black)
+            }
+    }
+
+    var pvMoves: [GoMove] {
+        guard let selectedCandidate, let pv = selectedCandidate.pv else { return [] }
+        var result: [GoMove] = []
+        var color = nextColor
+        for coordinate in pv {
+            if let point = GoCoords.parseKataGo(coordinate, size: boardSize) {
+                result.append(GoMove(color: color, x: point.x, y: point.y, isPass: false))
+            }
+            color = color.opponent
+        }
+        return result
+    }
+
+    // MARK: - 生命周期
+
+    func bootstrap() {
+        guard engine == nil else { return }
+        Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Qingxia", isDirectory: true)
+            try? fm.createDirectory(at: support, withIntermediateDirectories: true)
+
+            let configURL = support.appendingPathComponent("analysis_ipad.cfg")
+            let modelURL = support.appendingPathComponent("kata1-b18c384nbt.bin.gz")
+            copyResourceIfNeeded(
+                from: Bundle.main.url(forResource: "analysis_ipad", withExtension: "cfg"),
+                to: configURL
+            )
+            copyResourceIfNeeded(
+                from: Bundle.main.url(forResource: "kata1-b18c384nbt", withExtension: "bin.gz"),
+                to: modelURL
+            )
+
+            let missingConfig = !fm.fileExists(atPath: configURL.path)
+            let missingModel = !fm.fileExists(atPath: modelURL.path)
+
+            await MainActor.run {
+                if missingConfig || missingModel {
+                    self.engineError = "缺少模型或配置文件：\(missingConfig ? "cfg " : "")\(missingModel ? "model" : "")"
+                    return
+                }
+                let engine = KataGoEngine(
+                    configURL: configURL,
+                    modelURL: modelURL,
+                    workingDirectory: support
+                )
+                self.engine = engine
+
+                engine.$currentResponse
+                    .compactMap { $0 }
+                    .receive(on: DispatchQueue.main)
+                    .sink { [weak self] response in
+                        Task { @MainActor in self?.apply(response) }
+                    }
+                    .store(in: &self.cancellables)
+
+                engine.$recentLines
+                    .receive(on: DispatchQueue.main)
+                    .sink { [weak self] lines in
+                        Task { @MainActor in self?.logs = Array(lines.suffix(80)) }
+                    }
+                    .store(in: &self.cancellables)
+
+                engine.start()
+                self.isEngineReady = true
+                self.requestAnalysis()
+            }
+        }
+    }
+
+    // MARK: - 落子与分析
+
+    func play(x: Int, y: Int) {
+        let move = GoMove(color: nextColor, x: x, y: y, isPass: false)
+        guard position.play(move) else { return }
+        moves.append(move)
+        selectedCandidate = nil
+        requestAnalysis()
+    }
+
+    func pass() {
+        let move = GoMove.pass(nextColor)
+        guard position.play(move) else { return }
+        moves.append(move)
+        selectedCandidate = nil
+        requestAnalysis()
+    }
+
+    func undo() {
+        guard !moves.isEmpty else { return }
+        moves.removeLast()
+        rebuildPosition()
+        selectedCandidate = nil
+        requestAnalysis()
+    }
+
+    func resetGame() {
+        position = GoPosition(size: boardSize)
+        moves = []
+        analysisByTurn = [:]
+        currentResponse = nil
+        selectedCandidate = nil
+        requestAnalysis()
+    }
+
+    func analyzeAll() {
+        guard let engine, isEngineReady else { return }
+        engine.terminateAll()
+        let turns = Array(0...moves.count)
+        activeID = engine.analyze(
+            moves: movesPayload(),
+            boardSize: boardSize,
+            komi: komi,
+            rules: rules,
+            maxVisits: min(visitsPerMove, 100),
+            includeOwnership: false,
+            includePolicy: false,
+            turns: turns
+        )
+    }
+
+    func requestAnalysis() {
+        guard let engine, isEngineReady else { return }
+        engine.terminateAll()
+        activeID = engine.analyze(
+            moves: movesPayload(),
+            boardSize: boardSize,
+            komi: komi,
+            rules: rules,
+            maxVisits: visitsPerMove,
+            includeOwnership: heatmap != .none,
+            includePolicy: heatmap == .policy
+        )
+    }
+
+    func select(_ candidate: MoveInfo?) {
+        selectedCandidate = candidate
+    }
+
+    func setError(_ message: String) {
+        engineError = message
+    }
+
+    func shutdown() {
+        engine?.stop()
+    }
+
+    // MARK: - SGF
+
+    func importSGF(at url: URL) {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            engineError = "无法读取 SGF 文件"
+            return
+        }
+        let game = SGF.parse(text)
+        boardSize = game.size
+        komi = game.komi
+        rules = game.rules
+
+        var start = GoPosition(size: game.size)
+        for coordinate in game.setupBlack {
+            if let point = GoCoords.parseSGF(coordinate, size: game.size) {
+                start.playOrIgnore(GoMove(color: .black, x: point.x, y: point.y, isPass: false))
+            }
+        }
+        for coordinate in game.setupWhite {
+            if let point = GoCoords.parseSGF(coordinate, size: game.size) {
+                start.playOrIgnore(GoMove(color: .white, x: point.x, y: point.y, isPass: false))
+            }
+        }
+        var replayed: [GoMove] = []
+        for move in game.moves {
+            if start.play(move) { replayed.append(move) }
+        }
+        position = start
+        moves = replayed
+        analysisByTurn = [:]
+        currentResponse = nil
+        selectedCandidate = nil
+        requestAnalysis()
+    }
+
+    func exportSGF() -> String {
+        SGF.encode(
+            size: boardSize,
+            komi: komi,
+            rules: rules,
+            position: GoPosition(size: boardSize),
+            moves: moves
+        )
+    }
+
+    // MARK: - private
+
+    private func movesPayload() -> [[String]] {
+        moves.map { move in
+            let color = move.color == .black ? "B" : "W"
+            let coordinate = move.isPass ? "pass" : GoCoords.kataGo(x: move.x, y: move.y, size: boardSize)
+            return [color, coordinate]
+        }
+    }
+
+    private func rebuildPosition() {
+        var rebuilt = GoPosition(size: boardSize)
+        for move in moves { rebuilt.playOrIgnore(move) }
+        position = rebuilt
+    }
+
+    private func apply(_ response: AnalysisResponse) {
+        if let turn = response.turnNumber, let root = response.rootInfo {
+            analysisByTurn[turn] = root
+        }
+        let isForCurrentTurn = response.turnNumber == nil || response.turnNumber == moves.count
+        if response.id == activeID && isForCurrentTurn {
+            currentResponse = response
+        }
+    }
+}
+
+private func copyResourceIfNeeded(from source: URL?, to destination: URL) {
+    guard let source,
+          !FileManager.default.fileExists(atPath: destination.path) else { return }
+    try? FileManager.default.copyItem(at: source, to: destination)
+}

@@ -1,0 +1,6 @@
+build/
+DerivedData/
+*.xcarchive
+*.ipa
+KatagoLizzie/Resources/*.bin.gz
+.DS_Store
