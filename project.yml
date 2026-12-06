@@ -37,6 +37,7 @@ targets:
         - $(SRCROOT)/katago/cpp/external/httplib
       GCC_PREPROCESSOR_DEFINITIONS:
         - $(inherited)
+        - NO_GIT_REVISION=1
       CODE_SIGNING_ALLOWED: NO
       CODE_SIGN_IDENTITY: "-"
     # iOS SDK 框架（SwiftUI/Metal/CoreML 等）通过 import 自动链接，无需显式声明。
