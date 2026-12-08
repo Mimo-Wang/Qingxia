@@ -41,8 +41,9 @@ old_init = '''        let context = MetalComputeContext.getInstance()
 
         let device = devices[gpuIdx] // Select the GPU device based on the provided index.'''
 new_init = '''        let context = MetalComputeContext.getInstance()
-        // iOS exposes a single default Metal device; ignore gpuIdx beyond 0.
-        guard gpuIdx == 0, let device = MTLCreateSystemDefaultDevice() else {
+        // iOS exposes a single default Metal device. Any non-CoreML gpu idx
+        // (including -1 fallback and 0/1) maps to that one device.
+        guard gpuIdx < 100, let device = MTLCreateSystemDefaultDevice() else {
             return nil
         }'''
 text = text.replace(old_init, new_init)

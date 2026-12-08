@@ -39,6 +39,7 @@ targets:
       GCC_PREPROCESSOR_DEFINITIONS:
         - $(inherited)
         - NO_GIT_REVISION=1
+        - USE_COREML_BACKEND=1      # 关键：启用 Metal/CoreML 后端，否则编译 dummy 后端导致启动即崩
       CODE_SIGNING_ALLOWED: NO
       CODE_SIGN_IDENTITY: "-"
     # iOS SDK 框架（SwiftUI/Metal/CoreML 等）通过 import 自动链接，无需显式声明。
@@ -86,8 +87,9 @@ targets:
           - "neuralnet/opencl*.cpp"
           - "neuralnet/opencl*.h"
           - "neuralnet/trtbackend.cpp"      # TensorRT（NVIDIA，iOS 用不到）
-          # Eigen CPU 后端（依赖 Eigen，iPad 用 Metal，不需要）
-          - neuralnet/eigenbackend.cpp
+          # 启用 USE_COREML_BACKEND 后，排除其他后端实现，避免符号冲突
+          - neuralnet/dummybackend.cpp       # dummy 后端会 throw，绝不能参与链接
+          - neuralnet/eigenbackend.cpp       # Eigen CPU 后端（依赖 Eigen，iPad 用 Metal，不需要）
           # 命令行工具 / 测试 / 训练相关（iOS App 用不到，且带来额外依赖）
           - main.cpp
           - "command/*.cpp"

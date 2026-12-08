@@ -99,6 +99,7 @@ final class GameStore: ObservableObject {
 
     func bootstrap() {
         guard engine == nil else { return }
+        BootLog.write("bootstrap 开始")
         Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
             let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -107,6 +108,7 @@ final class GameStore: ObservableObject {
 
             let configURL = support.appendingPathComponent("analysis_ipad.cfg")
             let modelURL = support.appendingPathComponent("kata1-b18c384nbt.bin.gz")
+            BootLog.write("复制资源文件")
             copyResourceIfNeeded(
                 from: Bundle.main.url(forResource: "analysis_ipad", withExtension: "cfg"),
                 to: configURL
@@ -118,12 +120,15 @@ final class GameStore: ObservableObject {
 
             let missingConfig = !fm.fileExists(atPath: configURL.path)
             let missingModel = !fm.fileExists(atPath: modelURL.path)
+            BootLog.write("资源检查完成 cfg缺失=\(missingConfig) model缺失=\(missingModel)")
 
             await MainActor.run {
                 if missingConfig || missingModel {
                     self.engineError = "缺少模型或配置文件：\(missingConfig ? "cfg " : "")\(missingModel ? "model" : "")"
+                    BootLog.write("资源缺失，中止启动")
                     return
                 }
+                BootLog.write("创建 KataGoEngine")
                 let engine = KataGoEngine(
                     configURL: configURL,
                     modelURL: modelURL,
@@ -146,9 +151,12 @@ final class GameStore: ObservableObject {
                     }
                     .store(in: &self.cancellables)
 
+                BootLog.write("engine.start() 调用前")
                 engine.start()
                 self.isEngineReady = true
+                BootLog.write("engine.start() 返回，请求首次分析")
                 self.requestAnalysis()
+                BootLog.write("bootstrap 完成")
             }
         }
     }
