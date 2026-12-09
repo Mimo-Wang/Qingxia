@@ -130,6 +130,10 @@ final class KataGoEngine: ObservableObject {
             let response = try JSONDecoder().decode(AnalysisResponse.self, from: data)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                // 把引擎回传的 FATAL ERROR / 异常文本显示在日志区，便于定位崩溃根因。
+                if let err = response.error, !err.isEmpty {
+                    self.appendLog("引擎错误: \(err)")
+                }
                 self.lastResponse = response
                 if response.id == self.activeQueryID {
                     self.currentResponse = response
