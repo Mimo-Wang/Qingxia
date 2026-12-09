@@ -57,6 +57,9 @@ targets:
       - path: katago/cpp
         excludes:
           # 非源码文件
+          - "external/eigen/**"   # Eigen header-only，仅通过 HEADER_SEARCH_PATHS 引用，不作为 source/resource
+          - "**/*.dox"
+          - "**/*.in"
           - "**/*.md"
           - "**/*.txt"
           - "**/*.html"
