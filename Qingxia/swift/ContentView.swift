@@ -9,6 +9,22 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             VStack(spacing: 8) {
+                // 诊断横幅：若上次启动在引擎初始化阶段崩溃，这里直接显示停在哪一步。
+                if BootLog.lastRunCrashed, let stage = BootLog.previousStage {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("上次启动未完成，停在：\(stage)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.red)
+                        Text("请把这行文字截图发给开发者")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                    .background(.red.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+
                 BoardView(store: store)
                     .padding(.horizontal)
 

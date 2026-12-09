@@ -24,6 +24,8 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.example.qingxia.qingxia
       IPHONEOS_DEPLOYMENT_TARGET: "18.0"
       GENERATE_INFOPLIST_FILE: YES          # 让 Xcode 自动生成 Info.plist，避免打包时找不到
+      INFOPLIST_KEY_UIFileSharingEnabled: YES   # 允许「文件」App 访问 Documents（看启动日志）
+      INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
       TARGETED_DEVICE_FAMILY: "2"          # 2 = iPad
       SUPPORTED_PLATFORMS: iphoneos
       SWIFT_OBJC_BRIDGING_HEADER: Qingxia/bridge/KataGoAnalysisBridgeObjC.h

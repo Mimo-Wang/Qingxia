@@ -1,14 +1,30 @@
 import Foundation
 
-/// 极简启动日志：写入 App 的 Application Support / qingxia_boot.log。
-/// 目的：侧载后若闪退，用户可直接从「文件」App 查看走到哪一步，
-/// 无需 Mac 或崩溃日志即可定位启动阶段问题。
+/// 启动日志：写入 App 的 Documents 目录（可通过「文件」App 访问）。
+/// 每次写入后立刻 synchronize + UserDefaults 双写，即使进程被系统强杀
+/// （fatalError / SIGABRT / OOM）也能保留最后一步，供下次启动或崩溃日志定位。
 enum BootLog {
+    private enum Key {
+        static let current = "qingxia_boot_stage_current"
+        static let previous = "qingxia_boot_stage_previous"
+    }
+
+    /// 上一次运行结束时的最后阶段；若为 nil 或含 "完成" 则视为正常。
+    static var previousStage: String? {
+        UserDefaults.standard.string(forKey: Key.previous)
+    }
+
+    /// 上次是否异常终止（最后阶段不是"bootstrap 完成"）。
+    static var lastRunCrashed: Bool {
+        guard let prev = previousStage else { return false }
+        return !prev.contains("完成")
+    }
+
     static let url: URL = {
         let fm = FileManager.default
-        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try? fm.createDirectory(at: base, withIntermediateDirectories: true)
-        return base.appendingPathComponent("qingxia_boot.log")
+        // Documents 是 iOS 上唯一可被「文件」App 读取的目录（需开启 File Sharing）。
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return docs.appendingPathComponent("qingxia_boot.log")
     }()
 
     static func write(_ message: String) {
@@ -18,14 +34,19 @@ enum BootLog {
         if let handle = FileHandle(forWritingAtPath: url.path) {
             handle.seekToEndOfFile()
             handle.write(data)
+            try? handle.synchronize()
             try? handle.close()
         } else {
-            try? data.write(to: url)
+            try? data.write(to: url, options: .atomic)
         }
+        UserDefaults.standard.set(message, forKey: Key.current)
     }
 
+    /// 每次冷启动调用：把上一次的阶段归档到 previous，再开始新的一轮。
     static func reset() {
-        try? FileManager.default.removeItem(at: url)
-        write("=== Qingxia 启动 ===")
+        if let current = UserDefaults.standard.string(forKey: Key.current) {
+            UserDefaults.standard.set(current, forKey: Key.previous)
+        }
+        write("=== Qingxia 新启动 ===")
     }
 }
