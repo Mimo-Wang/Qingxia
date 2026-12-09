@@ -109,10 +109,13 @@ final class GameStore: ObservableObject {
             let configURL = support.appendingPathComponent("analysis_ipad.cfg")
             let modelURL = support.appendingPathComponent("kata1-b18c384nbt.bin.gz")
             BootLog.write("复制资源文件")
-            copyResourceIfNeeded(
-                from: Bundle.main.url(forResource: "analysis_ipad", withExtension: "cfg"),
-                to: configURL
-            )
+            // 配置每次强制覆盖：旧版沙箱里可能残留 Metal/CoreML 配置，
+            // 而新二进制已改用 Eigen CPU 后端，必须让新配置生效。
+            if let cfgSource = Bundle.main.url(forResource: "analysis_ipad", withExtension: "cfg") {
+                try? FileManager.default.removeItem(at: configURL)
+                try? FileManager.default.copyItem(at: cfgSource, to: configURL)
+            }
+            // 模型 98MB，仅在缺失时复制（内容不变）。
             copyResourceIfNeeded(
                 from: Bundle.main.url(forResource: "kata1-b18c384nbt", withExtension: "bin.gz"),
                 to: modelURL

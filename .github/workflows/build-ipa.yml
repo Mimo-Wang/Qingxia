@@ -12,13 +12,12 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      # 不启用子模块：gitlink 指向 tag commit，shallow clone 按 SHA 抓取会失败。
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           submodules: false
 
-      # 直接按 tag 名浅克隆 KataGo 源码（按 ref 名克隆不受 SHA 抓取限制）。
+      # 按 tag 名浅克隆 KataGo 源码。
       - name: Fetch KataGo source (v1.13.2-coreml1)
         run: |
           set -euo pipefail
@@ -28,8 +27,19 @@ jobs:
           test -f katago/cpp/main.cpp || { echo "KataGo source missing"; exit 1; }
           echo "KataGo source ready: $(git -C katago describe --tags --always)"
 
-      # KataGo 上游源码含 macOS-only Metal API，且 Version 符号在 main.cpp 中。
-      # patch 脚本：改写 Metal API 为默认设备 + 把 main() 改名以免与 App 入口冲突。
+      # 下载 Eigen 3.4 头文件（header-only，只需 Eigen/ 和 unsupported/ 两个目录）。
+      # 官方 Eigen 后端用它做纯 CPU 推理，绕开 iPadOS 27 上不稳定的 MPSGraph/CoreML。
+      - name: Fetch Eigen headers
+        run: |
+          set -euo pipefail
+          curl -L --retry 3 --fail -o /tmp/eigen.tar.gz \
+            https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
+          mkdir -p katago/cpp/external/eigen
+          tar -xzf /tmp/eigen.tar.gz -C katago/cpp/external/eigen --strip-components=1
+          test -f katago/cpp/external/eigen/Eigen/Dense || { echo "Eigen headers missing"; exit 1; }
+          echo "Eigen 3.4 headers ready"
+
+      # 补丁：把 main.cpp 的 main() 改名，避免与 SwiftUI @main 入口冲突。
       - name: Patch KataGo sources for iOS
         run: python3 scripts/patch_ios_metal.py
 
@@ -59,8 +69,7 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
 
-      # 只生成未签名 .app，再手工打包成 IPA。
-      # Sideloadly / AltStore 会在 Windows 上用你的 Apple ID 重签。
+      # 生成未签名 .app，手工打包成 IPA（Sideloadly/AltStore 在 Windows 重签）。
       - name: Build unsigned iPadOS app and pack IPA
         run: |
           set -euo pipefail
@@ -81,13 +90,13 @@ jobs:
           mkdir -p build/ipa/Payload
           rm -rf build/ipa/Payload/Qingxia.app
           cp -R "$APP" build/ipa/Payload/
-          (cd build/ipa && zip -qry Qingxia-unsigned.ipa Payload)
-          ls -lh build/ipa/Qingxia-unsigned.ipa
+          (cd build/ipa && zip -qry Qingxia.ipa Payload)
+          ls -lh build/ipa/Qingxia.ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Qingxia-unsigned-ipa
-          path: build/ipa/Qingxia-unsigned.ipa
+          name: Qingxia-ipa
+          path: build/ipa/Qingxia.ipa
           if-no-files-found: error
           retention-days: 14

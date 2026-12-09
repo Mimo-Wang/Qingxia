@@ -23,13 +23,14 @@ targets:
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.example.qingxia.qingxia
       IPHONEOS_DEPLOYMENT_TARGET: "18.0"
-      GENERATE_INFOPLIST_FILE: YES          # 让 Xcode 自动生成 Info.plist，避免打包时找不到
-      INFOPLIST_KEY_UIFileSharingEnabled: YES   # 允许「文件」App 访问 Documents（看启动日志）
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_UIFileSharingEnabled: YES
       INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
-      TARGETED_DEVICE_FAMILY: "2"          # 2 = iPad
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      TARGETED_DEVICE_FAMILY: "2"
       SUPPORTED_PLATFORMS: iphoneos
       SWIFT_OBJC_BRIDGING_HEADER: Qingxia/bridge/KataGoAnalysisBridgeObjC.h
-      SWIFT_OBJC_INTERFACE_HEADER_NAME: metalswift.h
       HEADER_SEARCH_PATHS:
         - $(SRCROOT)/katago/cpp
         - $(SRCROOT)/katago/cpp/external
@@ -38,26 +39,24 @@ targets:
         - $(SRCROOT)/katago/cpp/external/nlohmann_json
         - $(SRCROOT)/katago/cpp/external/tclap-1.2.2/include
         - $(SRCROOT)/katago/cpp/external/httplib
+        - $(SRCROOT)/katago/cpp/external/eigen        # Eigen 头文件（CI 下载）
       GCC_PREPROCESSOR_DEFINITIONS:
         - $(inherited)
         - NO_GIT_REVISION=1
-        - USE_COREML_BACKEND=1      # 关键：启用 Metal/CoreML 后端，否则编译 dummy 后端导致启动即崩
+        - USE_EIGEN_BACKEND=1      # 纯 C++ CPU 后端，绕开 iPadOS 27 上不稳定的 MPSGraph/CoreML
       CODE_SIGNING_ALLOWED: NO
       CODE_SIGN_IDENTITY: "-"
-    # iOS SDK 框架（SwiftUI/Metal/CoreML 等）通过 import 自动链接，无需显式声明。
     sources:
-      # ---- 我们自己的 App / 桥接 / 引擎封装 ----
       - path: Qingxia/swift
       - path: Qingxia/bridge
       - path: Qingxia/config
-      - path: Qingxia/Resources     # 模型在 CI 中下载到这里，自动进 Copy Bundle Resources
+      - path: Qingxia/Assets.xcassets
+      - path: Qingxia/Resources
 
-      # ---- KataGo C++ / Objective-C++ / Swift 后端源码 ----
-      # 只保留源码扩展名，其余（md/txt/cfg/proto/log 等）会被 XcodeGen 当资源复制，
-      # 同名文件（如多个 README.md）会造成 "Multiple commands produce" 冲突。
+      # ---- KataGo C++ 源码（Eigen CPU 后端）----
       - path: katago/cpp
         excludes:
-          # 非源码文件（文档/配置/数据/日志）
+          # 非源码文件
           - "**/*.md"
           - "**/*.txt"
           - "**/*.html"
@@ -80,23 +79,21 @@ targets:
           - "**/MIT"
           - "**/*.noauto"
           - "**/*.katabook"
-          # CUDA / HIP / OpenCL 后端（iOS 用不到，且依赖 CUDA SDK）
-          - "**/*.cu"
-          - "**/*.cuh"
-          - "**/*.hip"
+          # GPU / Neural Engine 后端：iPadOS 27 上 MPSGraph/CoreML 不稳定，全部排除
+          - "neuralnet/metalbackend.*"
+          - "neuralnet/coremlbackend.*"
+          - "neuralnet/coremlmodel.m"
+          - "neuralnet/dummybackend.cpp"
           - "neuralnet/cuda*.cpp"
           - "neuralnet/cuda*.h"
           - "neuralnet/opencl*.cpp"
           - "neuralnet/opencl*.h"
-          - "neuralnet/trtbackend.cpp"      # TensorRT（NVIDIA，iOS 用不到）
-          # 启用 USE_COREML_BACKEND 后，排除其他后端实现，避免符号冲突
-          - neuralnet/dummybackend.cpp       # dummy 后端会 throw，绝不能参与链接
-          - neuralnet/eigenbackend.cpp       # Eigen CPU 后端（依赖 Eigen，iPad 用 Metal，不需要）
-          # 命令行工具 / 测试 / 训练相关（iOS App 用不到，且带来额外依赖）
-          - main.cpp
+          - neuralnet/trtbackend.cpp
+          - "neuralnet/rocm*.cpp"
+          # 命令行工具 / 测试 / 训练相关
           - "command/*.cpp"
           - tests
-          - xcode                # KataGo 的 Xcode 工程与 XCTest 测试文件，不编入 App
+          - xcode
           - distributed
           - book
           - dataio/numpywrite.cpp
@@ -104,8 +101,7 @@ targets:
           - dataio/trainingwrite.cpp
           - program/selfplaymanager.cpp
       # 分析引擎命令（进程内桥接调用 MainCmds::analysis 所需）
-      # analysis.cpp 依赖 KataGoCommandLine (commandline.cpp) 与 Version (在 main.cpp 中)
       - path: katago/cpp/command/analysis.cpp
       - path: katago/cpp/command/commandline.cpp
-      # main.cpp 提供 Version 类实现；其 main() 已在 CI patch 中改名，不会与 App 入口冲突
+      # main.cpp 提供 Version 类实现；其 main() 已在 CI patch 中改名
       - path: katago/cpp/main.cpp
