@@ -11,10 +11,10 @@ struct QingxiaApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            DiagnosticsView()
                 .environmentObject(store)
                 .task {
-                    BootLog.write("ContentView 出现")
+                    BootLog.write("根视图出现（诊断屏）")
                 }
         }
     }

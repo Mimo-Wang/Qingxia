@@ -103,9 +103,6 @@ struct ContentView: View {
             contentType: SGF.type,
             defaultFilename: "katago-game.sgf"
         ) { _ in }
-        .task {
-            store.bootstrap()
-        }
     }
 
     private func cycleHeatmap() {

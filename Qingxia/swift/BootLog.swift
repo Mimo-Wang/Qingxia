@@ -42,6 +42,17 @@ enum BootLog {
         UserDefaults.standard.set(message, forKey: Key.current)
     }
 
+    /// 读取启动日志全文（供屏幕诊断显示，不依赖「文件」App）。
+    static func read() -> String {
+        (try? String(contentsOf: url, encoding: .utf8)) ?? "(尚无启动日志)"
+    }
+
+    /// 读取 C++ 早期探针日志（dyld 阶段 + 致命信号）。
+    static func readProbe() -> String {
+        let probeURL = url.deletingLastPathComponent().appendingPathComponent("qingxia_probe.log")
+        return (try? String(contentsOf: probeURL, encoding: .utf8)) ?? "(尚无早期探针日志——说明 Mach-O 未加载成功)"
+    }
+
     /// 每次冷启动调用：把上一次的阶段归档到 previous，再开始新的一轮。
     static func reset() {
         if let current = UserDefaults.standard.string(forKey: Key.current) {
