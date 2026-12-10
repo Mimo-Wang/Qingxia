@@ -224,8 +224,14 @@ void KataGoAnalysisBridge::start() {
     auto* oldOut = std::cout.rdbuf(self.outBuf.get());
     auto* oldErr = std::cerr.rdbuf(self.errBuf.get());
 
-    // MainCmds::analysis 接收的是「去掉 analysis 子命令之后」的参数。
+    // MainCmds::analysis 接收的是「去掉 analysis 子命令之后」的参数。但注意：
+    // TCLAP 的 CmdLine::parse(vector<string>&) 会把第一个元素当成程序名直接
+    // args.erase(args.begin()) 丢掉（tclap-1.2.2/CmdLine.h 第 450-451 行）。
+    // KataGo 的 main() 传的 subArgs[0] 是 "analysis"，所以这里也必须补一个占位；
+    // 否则 -config 会被吃掉，配置路径变成非法位置参数，TCLAP 直接 exit(1)，
+    // 表现为「点启动引擎后 App 无任何提示瞬间消失」。
     std::vector<std::string> args = {
+        "qingxia-katago-analysis",
         "-config", self.options.configPath,
         "-model",  self.options.modelPath,
     };
