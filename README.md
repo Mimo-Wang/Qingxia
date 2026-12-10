@@ -43,3 +43,24 @@ Eigen（纯 CPU）后端有两处内存放大，改配置时必须知道：
 - 必须用 `numEigenThreadsPerModel` 控制 NN 线程数（`numNNServerThreadsPerModel` 会被忽略）；
 - `nnMaxBatchSize` 会被固定为 4，配置值无效；
 - 起步用 `numEigenThreadsPerModel = 1`，确认稳定后再考虑加线程。
+
+## 坑：TCLAP 会吃掉 args[0]
+
+进程内桥调用 `MainCmds::analysis(args)` 时，`args` 最后会交给 TCLAP 的
+`CmdLine::parse(std::vector<std::string>&)`，而它会先执行
+`_progName = args.front(); args.erase(args.begin());`
+（`external/tclap-1.2.2/include/tclap/CmdLine.h:450`）。
+
+KataGo 自己的 `main()` 传的 `subArgs[0]` 是子命令名 `"analysis"`，所以桥接层也必须补一个
+“程序名”占位：
+
+```cpp
+std::vector<std::string> args = {
+    "qingxia-katago-analysis",   // TCLAP 会把它当程序名丢掉
+    "-config", configPath,
+    "-model", modelPath,
+};
+```
+
+少了这一项，`-config` 会被丢掉，配置路径变成非法位置参数，TCLAP 打印 usage 后**直接
+`exit(1)`**——没有异常、没有信号，App 表现为「点启动引擎后瞬间消失」，任何崩溃日志都抓不到。
