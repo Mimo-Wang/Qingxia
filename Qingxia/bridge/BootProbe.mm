@@ -43,6 +43,15 @@ static void qx_signal_handler(int sig) {
   _exit(128 + sig);
 }
 
+// 供 KataGo C++ 代码在关键节点写探针（fatalError / 模型加载等）。
+extern "C" void qx_probe_stage(const char *tag) {
+  char buf[512];
+  int n = snprintf(buf, sizeof(buf), "[STAGE] %s\n", tag);
+  if (n > 0) {
+    qx_append(buf);
+  }
+}
+
 // 优先级 101（远小于 C++ 静态对象默认的 65535），确保尽早执行。
 __attribute__((constructor(101))) static void qx_dyld_constructor(void) {
   qx_append("=== [PROBE] dyld constructor: Mach-O mapped, before static init ===\n");

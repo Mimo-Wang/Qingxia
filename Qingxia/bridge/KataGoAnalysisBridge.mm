@@ -27,6 +27,9 @@
 
 #include "main.h" // KataGo: namespace MainCmds { int analysis(const vector<string>&); }
 
+// 早期探针（定义在 BootProbe.mm），用于在进程被 jetsam/signal 杀死前记录进度。
+extern "C" void qx_probe_stage(const char* tag);
+
 namespace {
 
 class QueueInBuf final : public std::streambuf {
@@ -161,10 +164,22 @@ void KataGoAnalysisBridge::start() {
     }
 
     try {
+      qx_probe_stage("worker: entering MainCmds::analysis (loading config+model)");
       MainCmds::analysis(args);
+      qx_probe_stage("worker: MainCmds::analysis returned");
     } catch (const std::exception& e) {
-      self.handler(std::string("{\"error\":\"KataGo bridge: ") + e.what() + "\"}");
+      qx_probe_stage("worker: caught exception");
+      std::string what = e.what();
+      // JSON 转义，避免异常文本里的引号破坏 JSON。
+      std::string esc;
+      for (char c : what) {
+        if (c == '"' || c == '\\') { esc.push_back('\\'); esc.push_back(c); }
+        else if (c == '\n') { esc += "\\n"; }
+        else { esc.push_back(c); }
+      }
+      self.handler(std::string("{\"error\":\"KataGo bridge: ") + esc + "\"}");
     } catch (...) {
+      qx_probe_stage("worker: caught unknown exception");
       self.handler("{\"error\":\"KataGo bridge: unknown exception\"}");
     }
 

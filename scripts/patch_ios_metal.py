@@ -49,22 +49,27 @@ void Global::fatalError(const string& s)
   exit(EXIT_FAILURE);
 }'''
 
-new_impl = '''void Global::fatalError(const char* s)
+new_impl = '''extern "C" void qx_probe_stage(const char* tag);
+
+void Global::fatalError(const char* s)
 {
   cout << "\\nFATAL ERROR:\\n" << s << endl;
-  throw std::runtime_error(std::string("FATAL ERROR: ") + std::string(s));
+  std::string msg = std::string("FATAL ERROR: ") + std::string(s);
+  qx_probe_stage(("fatalError: " + std::string(s)).c_str());
+  throw std::runtime_error(msg);
 }
 
 void Global::fatalError(const string& s)
 {
   cout << "\\nFATAL ERROR:\\n" << s << endl;
+  qx_probe_stage(("fatalError: " + s).c_str());
   throw std::runtime_error(std::string("FATAL ERROR: ") + s);
 }'''
 
 if old_impl in gtext:
     gtext = gtext.replace(old_impl, new_impl)
     if "#include <stdexcept>" not in gtext:
-        gtext = gtext.replace("#include <iostream>", "#include <iostream>\n#include <stdexcept>", 1)
+        gtext = gtext.replace("#include <cstring>", "#include <cstring>\n#include <stdexcept>", 1)
     global_cpp.write_text(gtext, encoding="utf-8")
     print("Patched Global::fatalError to throw instead of exit()")
 elif "throw std::runtime_error(std::string(\"FATAL ERROR: \")" in gtext:
