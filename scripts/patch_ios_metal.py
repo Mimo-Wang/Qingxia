@@ -13,6 +13,9 @@ Patches:
      screen instead of the whole App dying with no log. A bare exit() kills
      the process without any crash signal (SIGABRT/SIGSEGV), which is exactly
      the "instant crash, no log" symptom. NORETURN is removed accordingly.
+  3) command/analysis.cpp: QX_STAGE probes at every startup step, so a silent
+     death inside MainCmds::analysis can be pinned to one step (the probe
+     implementation lives in the App's BootProbe.mm).
 
 Idempotent: safe to run more than once.
 """
@@ -92,3 +95,95 @@ else:
     print("fatalError declarations already without NORETURN or pattern not found")
 
 print("iOS patch complete (Eigen CPU backend + fatalError interception)")
+
+# --- 3) analysis.cpp: 启动阶段探针 -------------------------------------------
+# 目的：App 在「启动引擎」后静默消失时，能知道死在 MainCmds::analysis 的哪一步。
+# 探针实现定义在 App 的 BootProbe.mm（qx_probe_stage），CI 里只做文本插入。
+analysis_path = ROOT / "command" / "analysis.cpp"
+atext = analysis_path.read_text(encoding="utf-8")
+
+if "QX_STAGE" in atext:
+    print("analysis.cpp startup probes already present")
+else:
+    replacements = [
+        (
+            '#include "../external/nlohmann_json/json.hpp"',
+            '#include "../external/nlohmann_json/json.hpp"\n'
+            '\n'
+            '// QX: 启动探针（实现见 App 的 BootProbe.mm），用于定位启动阶段崩溃。\n'
+            'extern "C" void qx_probe_stage(const char* tag);\n'
+            '#define QX_STAGE(tag) qx_probe_stage(tag)',
+        ),
+        (
+            '  Board::initHash();\n  ScoreValue::initTables();\n  Rand seedRand;',
+            '  QX_STAGE("analysis: entered");\n'
+            '  Board::initHash();\n  ScoreValue::initTables();\n  Rand seedRand;\n'
+            '  QX_STAGE("analysis: board/hash/scorevalue/rand done");',
+        ),
+        (
+            '  KataGoCommandLine cmd("Run KataGo parallel JSON-based analysis engine.");',
+            '  QX_STAGE("analysis: creating KataGoCommandLine");\n'
+            '  KataGoCommandLine cmd("Run KataGo parallel JSON-based analysis engine.");',
+        ),
+        (
+            '    cmd.getConfig(cfg);\n  }\n  catch (TCLAP::ArgException &e)',
+            '    cmd.getConfig(cfg);\n'
+            '    QX_STAGE("analysis: command line parsed, config loaded");\n'
+            '  }\n  catch (TCLAP::ArgException &e)',
+        ),
+        (
+            '  cfg.applyAlias("numSearchThreadsPerAnalysisThread", "numSearchThreads");',
+            '  cfg.applyAlias("numSearchThreadsPerAnalysisThread", "numSearchThreads");\n'
+            '  QX_STAGE("analysis: config aliases applied");',
+        ),
+        (
+            '  Logger logger(&cfg, logToStdoutDefault, logToStderrDefault);',
+            '  QX_STAGE("analysis: creating Logger (log dir + log file)");\n'
+            '  Logger logger(&cfg, logToStdoutDefault, logToStderrDefault);\n'
+            '  QX_STAGE("analysis: Logger created");',
+        ),
+        (
+            '  loadParams(cfg, defaultParams, defaultPerspective, C_EMPTY);',
+            '  loadParams(cfg, defaultParams, defaultPerspective, C_EMPTY);\n'
+            '  QX_STAGE("analysis: search params loaded");',
+        ),
+        (
+            '    patternBonusTable = std::move(tables[0]);\n  }',
+            '    patternBonusTable = std::move(tables[0]);\n  }\n'
+            '  QX_STAGE("analysis: avoid pattern tables loaded");',
+        ),
+        (
+            '    Setup::initializeSession(cfg);',
+            '    Setup::initializeSession(cfg);\n'
+            '    QX_STAGE("analysis: initializeSession done");',
+        ),
+        (
+            '    nnEval = Setup::initializeNNEvaluator(',
+            '    QX_STAGE("analysis: loading model + creating NNEvaluator");\n'
+            '    nnEval = Setup::initializeNNEvaluator(',
+        ),
+        (
+            '      Setup::SETUP_FOR_ANALYSIS\n    );',
+            '      Setup::SETUP_FOR_ANALYSIS\n    );\n'
+            '    QX_STAGE("analysis: NNEvaluator created (model + NN threads up)");',
+        ),
+        (
+            '  //Check for unused config keys',
+            '  QX_STAGE("analysis: about to check unused config keys");\n'
+            '  //Check for unused config keys',
+        ),
+        (
+            '  logger.write("Started, ready to begin handling requests");',
+            '  QX_STAGE("analysis: analysis threads started, ready");\n'
+            '  logger.write("Started, ready to begin handling requests");',
+        ),
+    ]
+    applied = 0
+    for old, new in replacements:
+        if old in atext:
+            atext = atext.replace(old, new, 1)
+            applied += 1
+        else:
+            print("WARNING: analysis.cpp anchor not found: %r" % (old[:70],))
+    analysis_path.write_text(atext, encoding="utf-8")
+    print("Inserted %d/%d startup probes into analysis.cpp" % (applied, len(replacements)))

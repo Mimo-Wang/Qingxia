@@ -109,6 +109,10 @@ final class GameStore: ObservableObject {
             let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Qingxia", isDirectory: true)
             try? fm.createDirectory(at: support, withIntermediateDirectories: true)
+            // KataGo 的日志目录写成相对路径（logDir = katago_logs），因此把引擎的
+            // 工作目录设在 Documents：崩溃后用户可以在「文件」App 里直接取出
+            // Documents/katago_logs/*.log，其中包含引擎启动全过程和 FATAL ERROR 文本。
+            let engineWorkingDir = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
             let configURL = support.appendingPathComponent("analysis_ipad.cfg")
             let modelURL = support.appendingPathComponent("kata1-b18c384nbt.bin.gz")
@@ -140,7 +144,7 @@ final class GameStore: ObservableObject {
                 let engine = KataGoEngine(
                     configURL: configURL,
                     modelURL: modelURL,
-                    workingDirectory: support
+                    workingDirectory: engineWorkingDir
                 )
                 self.engine = engine
 
