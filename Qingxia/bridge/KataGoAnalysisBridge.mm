@@ -12,6 +12,7 @@
 #include "KataGoAnalysisBridge.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -80,6 +81,12 @@ private:
   bool closed_ = false;
 };
 
+// 只把启动阶段的前若干行同步写进探针文件（fsync 每条，量大时太慢）。
+// 这样即使进程在下一行之前被系统杀掉，引擎自己的日志（包括 FATAL ERROR 文本）
+// 也已经落盘。
+static constexpr int QX_MAX_MIRRORED_ENGINE_LINES = 400;
+static std::atomic<int> qx_mirrored_engine_lines{0};
+
 class QueueOutBuf final : public std::streambuf {
 public:
   explicit QueueOutBuf(KataGoAnalysisBridge::LineHandler handler, std::string prefix = "")
@@ -97,6 +104,11 @@ protected:
     if (c == '\n') {
       std::string line;
       line.swap(buffer_);
+      // 同步落盘（仅启动阶段的前若干行），避免“进程先死、主线程还没来得及写 BootLog”。
+      int mirrored = qx_mirrored_engine_lines.fetch_add(1);
+      if (mirrored < QX_MAX_MIRRORED_ENGINE_LINES) {
+        qx_probe_stage((prefix_ + line).c_str());
+      }
       // KataGo 的写线程可能并发调用 cout；handler_ 必须是线程安全的，
       // Swift 侧应 dispatch 到主线程或串行队列。
       handler_(prefix_ + line);
@@ -186,6 +198,15 @@ void KataGoAnalysisBridge::start() {
   std::set_terminate(&qx_terminate_handler);
   qx_log_available_memory("bridge: start()");
   qx_probe_stage("bridge: spawning engine worker thread");
+
+  // 心跳：每 250ms 记录一次存活与可用内存。进程若被 SIGKILL（jetsam 等），
+  // 探针会停在最后一次心跳，从而区分「秒死」和「跑了一会儿才死」。
+  std::thread([]() {
+    for (int i = 0; i < 60; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(250));
+      qx_log_available_memory("heartbeat");
+    }
+  }).detach();
 
   impl_->worker = std::thread([this]() {
     Impl& self = *impl_;
