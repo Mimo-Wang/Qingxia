@@ -47,6 +47,7 @@ final class GameStore: ObservableObject {
     @Published private(set) var analysisByTurn: [Int: RootInfo] = [:]
     @Published private(set) var logs: [String] = []
     @Published private(set) var isEngineReady = false
+    @Published private(set) var engineStarting = false
     @Published private(set) var engineError: String?
     @Published var showSettings = false
     @Published var showSGFImporter = false
@@ -54,6 +55,7 @@ final class GameStore: ObservableObject {
     private var engine: KataGoEngine?
     private var activeID: String?
     private var cancellables = Set<AnyCancellable>()
+    private var startupTimeoutTask: Task<Void, Never>?
 
     nonisolated init() {}
 
@@ -99,6 +101,8 @@ final class GameStore: ObservableObject {
 
     func bootstrap() {
         guard engine == nil else { return }
+        engineStarting = true
+        engineError = nil
         BootLog.write("bootstrap 开始")
         Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
@@ -128,6 +132,7 @@ final class GameStore: ObservableObject {
             await MainActor.run {
                 if missingConfig || missingModel {
                     self.engineError = "缺少模型或配置文件：\(missingConfig ? "cfg " : "")\(missingModel ? "model" : "")"
+                    self.engineStarting = false
                     BootLog.write("资源缺失，中止启动")
                     return
                 }
@@ -154,13 +159,45 @@ final class GameStore: ObservableObject {
                     }
                     .store(in: &self.cancellables)
 
+                // 不再在 start() 返回后就把 UI 标成「就绪」：KataGo 要等配置解析、
+                // 模型加载、NN server 线程全部起来才真正可用。以引擎自己上报为准。
+                engine.$isReady
+                    .receive(on: DispatchQueue.main)
+                    .sink { [weak self] ready in
+                        guard let self, ready else { return }
+                        Task { @MainActor in self.engineDidBecomeReady() }
+                    }
+                    .store(in: &self.cancellables)
+
                 BootLog.write("engine.start() 调用前")
                 engine.start()
-                self.isEngineReady = true
-                BootLog.write("engine.start() 返回，请求首次分析")
-                self.requestAnalysis()
-                BootLog.write("bootstrap 完成")
+                BootLog.write("engine.start() 返回，等待 query_version")
+                self.startStartupTimeout()
             }
+        }
+    }
+
+    private func engineDidBecomeReady() {
+        startupTimeoutTask?.cancel()
+        startupTimeoutTask = nil
+        guard !isEngineReady else { return }
+        isEngineReady = true
+        engineStarting = false
+        engineError = nil
+        BootLog.write("引擎就绪，发起首次分析")
+        requestAnalysis()
+    }
+
+    /// 启动超时只影响 UI 提示，不会杀掉引擎；用于把「永远转圈」变成一条可读错误。
+    private func startStartupTimeout() {
+        startupTimeoutTask?.cancel()
+        startupTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard !self.isEngineReady else { return }
+            self.engineStarting = false
+            self.engineError = "引擎 120 秒内未就绪：模型加载可能失败或进程被系统终止，请查看诊断页的引擎日志与早期探针。"
+            BootLog.write("引擎启动超时（120s）")
         }
     }
 
@@ -200,7 +237,7 @@ final class GameStore: ObservableObject {
     }
 
     func analyzeAll() {
-        guard let engine, isEngineReady else { return }
+        guard let engine else { return }
         engine.terminateAll()
         let turns = Array(0...moves.count)
         activeID = engine.analyze(
@@ -216,7 +253,7 @@ final class GameStore: ObservableObject {
     }
 
     func requestAnalysis() {
-        guard let engine, isEngineReady else { return }
+        guard let engine else { return }
         engine.terminateAll()
         activeID = engine.analyze(
             moves: movesPayload(),
@@ -238,6 +275,8 @@ final class GameStore: ObservableObject {
     }
 
     func shutdown() {
+        startupTimeoutTask?.cancel()
+        startupTimeoutTask = nil
         engine?.stop()
     }
 

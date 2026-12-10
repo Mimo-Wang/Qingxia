@@ -47,6 +47,8 @@ final class KataGoEngine: ObservableObject {
     /// 兼容旧代码：无论 id 是否匹配，保留最后一条解析成功的响应。
     @Published private(set) var lastResponse: AnalysisResponse?
     @Published private(set) var recentLines: [String] = []
+    /// 引擎真正就绪（收到 query_version 回包，或日志出现 "Started, ready ..."）。
+    @Published private(set) var isReady = false
 
     private var bridge: KataGoAnalysisBridgeObjC?
     private var counter = 0
@@ -122,7 +124,14 @@ final class KataGoEngine: ObservableObject {
 
     private func handle(line: String) {
         if line.hasPrefix("STDERR ") {
-            appendLog(String(line.dropFirst(7)))
+            let text = String(line.dropFirst(7))
+            appendLog(text)
+            // 引擎日志同时落盘：进程被系统杀掉后，下次启动仍可在诊断页看到最后一步。
+            BootLog.write("KataGo: \(text)")
+            // KataGo 打印这一行时，模型与 NN server 线程都已就绪。
+            if text.contains("Started, ready to begin handling requests") {
+                markReady()
+            }
             return
         }
         guard let data = line.data(using: .utf8) else { return }
@@ -133,14 +142,27 @@ final class KataGoEngine: ObservableObject {
                 // 把引擎回传的 FATAL ERROR / 异常文本显示在日志区，便于定位崩溃根因。
                 if let err = response.error, !err.isEmpty {
                     self.appendLog("引擎错误: \(err)")
+                    BootLog.write("引擎错误: \(err)")
                 }
                 self.lastResponse = response
                 if response.id == self.activeQueryID {
                     self.currentResponse = response
                 }
+                // query_version 的回包是引擎完整启动（配置、模型、NN 线程全部就绪）的标志。
+                if response.id == "version" {
+                    self.markReady()
+                }
             }
         } catch {
             appendLog("JSON decode failed: \(error.localizedDescription) — \(line.prefix(200))")
+        }
+    }
+
+    /// 幂等：只在第一次就绪时更新，避免重复触发 GameStore 的首次分析。
+    private func markReady() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isReady else { return }
+            self.isReady = true
         }
     }
 

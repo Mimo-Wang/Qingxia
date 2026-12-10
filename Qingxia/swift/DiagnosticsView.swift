@@ -38,16 +38,31 @@ struct DiagnosticsView: View {
                         Text("③ 手动测试引擎").font(.headline)
                         Text("点下方按钮才会初始化 KataGo。若点后立即闪退，说明崩溃在引擎加载模型阶段；屏幕日志会停在最后一步。")
                             .font(.caption).foregroundStyle(.secondary)
+                        Text(statusText)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(statusColor)
+                        if let error = store.engineError {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
                         HStack(spacing: 12) {
                             Button("启动 KataGo 引擎") {
                                 store.bootstrap()
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { refresh() }
                             }
                             .buttonStyle(.borderedProminent)
+                            .disabled(store.engineStarting || store.isEngineReady)
                             Button("刷新日志") { refresh() }
                             .buttonStyle(.bordered)
                         }
                     }
+
+                    logBox(
+                        title: "④ 引擎日志（实时，崩溃前最后一步会留在这里）",
+                        text: store.logs.isEmpty ? "(尚未启动引擎)" : store.logs.suffix(30).joined(separator: "\n"),
+                        mono: true
+                    )
 
                     Button("进入主界面（不启动引擎）") {
                         entered = true
@@ -59,6 +74,19 @@ struct DiagnosticsView: View {
             .navigationTitle("诊断")
             .onAppear { refresh() }
         }
+    }
+
+    private var statusText: String {
+        if store.isEngineReady { return "引擎状态：就绪" }
+        if store.engineStarting { return "引擎状态：启动中（模型加载可能需要十几秒）" }
+        if store.engineError != nil { return "引擎状态：启动失败" }
+        return "引擎状态：未启动"
+    }
+
+    private var statusColor: Color {
+        if store.isEngineReady { return .green }
+        if store.engineError != nil { return .red }
+        return .orange
     }
 
     private func logBox(title: String, text: String, mono: Bool) -> some View {

@@ -13,6 +13,8 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <iostream>
@@ -24,6 +26,7 @@
 #include <vector>
 
 #include <unistd.h> // chdir
+#include <os/proc.h> // os_proc_available_memory
 
 #include "main.h" // KataGo: namespace MainCmds { int analysis(const vector<string>&); }
 
@@ -86,6 +89,9 @@ protected:
       return traits_type::not_eof(ch);
     }
     const char c = traits_type::to_char_type(ch);
+    // 线程安全：logToStderr=true 时 KataGo 的多个线程（分析线程、NN server 线程）
+    // 会并发写 cerr，这里共享 buffer_ 和 handler_，必须整体加锁，否则会堆损坏。
+    std::lock_guard<std::mutex> lock(mutex_);
     if (c == '\n') {
       std::string line;
       line.swap(buffer_);
@@ -101,10 +107,47 @@ protected:
   int sync() override { return 0; }
 
 private:
+  std::mutex mutex_;
   std::string buffer_;
   KataGoAnalysisBridge::LineHandler handler_;
   std::string prefix_;
 };
+
+// ---------------------------------------------------------------------------
+// 进程级兜底：KataGo 的 NN server 线程刻意不捕获异常（nneval.cpp 的 serveEvals
+// 注释：「let the exception escape to toplevel」）。一旦 std::bad_alloc 之类异常
+// 逃出 std::thread，C++ 运行时会调用 std::terminate —— 默认行为是直接 abort，
+// App 瞬间消失且不留下任何可读原因。这里在 abort 前把异常文本写进早期探针文件，
+// 让下一次启动的诊断页能直接看到 [TERMINATE] 原因。
+// ---------------------------------------------------------------------------
+void qx_terminate_handler() {
+  // 注意：这里可能正是因为 std::bad_alloc 才进来的，所以只用固定缓冲区 +
+  // snprintf，不做堆分配，避免在终止处理器里再次抛异常。
+  const char* what = "std::terminate without active exception";
+  std::exception_ptr eptr = std::current_exception();
+  if (eptr != nullptr) {
+    try {
+      std::rethrow_exception(eptr);
+    } catch (const std::exception& e) {
+      what = e.what();
+    } catch (...) {
+      what = "unknown non-std exception";
+    }
+  }
+  char line[768];
+  std::snprintf(line, sizeof(line), "[TERMINATE] %s", what);
+  // qx_probe_stage 只用 open/write/fsync，在终止处理器里调用是安全的。
+  qx_probe_stage(line);
+  std::abort();
+}
+
+void qx_log_available_memory(const char* where) {
+  size_t bytes = os_proc_available_memory();
+  char buf[160];
+  std::snprintf(buf, sizeof(buf), "%s: os_proc_available_memory=%zu MB (raw=%zu)",
+                where, bytes / (1024u * 1024u), bytes);
+  qx_probe_stage(buf);
+}
 
 } // namespace
 
@@ -137,8 +180,16 @@ void KataGoAnalysisBridge::start() {
     return;
   }
 
+  // 进程级兜底：把 std::terminate 的异常原因写进探针文件（见文件上方说明）。
+  std::set_terminate(&qx_terminate_handler);
+  qx_log_available_memory("bridge: start()");
+  qx_probe_stage("bridge: spawning engine worker thread");
+
   impl_->worker = std::thread([this]() {
     Impl& self = *impl_;
+
+    qx_probe_stage("worker: thread started");
+    qx_log_available_memory("worker: before chdir");
 
     // KataGo 会把日志写到当前工作目录，先切到沙箱可写目录。
     if (!self.options.workingDirectory.empty()) {
@@ -167,6 +218,7 @@ void KataGoAnalysisBridge::start() {
       qx_probe_stage("worker: entering MainCmds::analysis (loading config+model)");
       MainCmds::analysis(args);
       qx_probe_stage("worker: MainCmds::analysis returned");
+      qx_log_available_memory("worker: after analysis");
     } catch (const std::exception& e) {
       qx_probe_stage("worker: caught exception");
       std::string what = e.what();
