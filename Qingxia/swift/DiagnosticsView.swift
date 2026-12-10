@@ -52,7 +52,7 @@ struct DiagnosticsView: View {
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { refresh() }
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(store.engineStarting || store.isEngineReady)
+                            .disabled(store.engineStarting || store.isEngineReady || store.engineError != nil)
                             Button("刷新日志") { refresh() }
                             .buttonStyle(.bordered)
                         }

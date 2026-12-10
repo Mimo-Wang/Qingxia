@@ -40,6 +40,8 @@ public:
   void push(std::string line) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      // 引擎线程已经退出（模型/配置加载失败等）后，不再堆积永远没人读的请求。
+      if (closed_) return;
       queue_.push_back(std::move(line));
     }
     cv_.notify_one();
