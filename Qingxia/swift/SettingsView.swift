@@ -44,8 +44,8 @@ struct SettingsView: View {
                 }
 
                 Section("模型") {
-                    LabeledContent("内置模型", value: "b18c384nbt (~98 MB)")
-                    LabeledContent("后端", value: "Metal / MPSGraph（目标）")
+                    LabeledContent("模型", value: "b10c128 (~15 MB，首次启动下载)")
+                    LabeledContent("后端", value: "Eigen CPU（4 线程）")
                     Text("b28 / tf3 等大模型建议从「文件」App 导入后再切换，避免 IPA 过大。")
                         .font(.caption)
                         .foregroundStyle(.secondary)

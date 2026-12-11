@@ -52,6 +52,9 @@ final class GameStore: ObservableObject {
     @Published var showSettings = false
     @Published var showSGFImporter = false
 
+    /// b10c128（v8，约 15MB）的下载地址；App 不内置模型，首次启动时取回并缓存到 Application Support。
+    private static let modelRemoteURL = URL(string: "https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b10c128-s1141046784-d204142634.txt.gz")!
+
     private var engine: KataGoEngine?
     private var activeID: String?
     private var cancellables = Set<AnyCancellable>()
@@ -115,7 +118,7 @@ final class GameStore: ObservableObject {
             let engineWorkingDir = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
             let configURL = support.appendingPathComponent("analysis_ipad.cfg")
-            let modelURL = support.appendingPathComponent("kata1-b18c384nbt.bin.gz")
+            let modelURL = support.appendingPathComponent("model.txt.gz")
             BootLog.write("复制资源文件")
             // 配置每次强制覆盖：旧版沙箱里可能残留 Metal/CoreML 配置，
             // 而新二进制已改用 Eigen CPU 后端，必须让新配置生效。
@@ -123,11 +126,14 @@ final class GameStore: ObservableObject {
                 try? FileManager.default.removeItem(at: configURL)
                 try? FileManager.default.copyItem(at: cfgSource, to: configURL)
             }
-            // 模型 98MB，仅在缺失时复制（内容不变）。
-            copyResourceIfNeeded(
-                from: Bundle.main.url(forResource: "kata1-b18c384nbt", withExtension: "bin.gz"),
-                to: modelURL
-            )
+            // 模型约 15MB（b10c128）：优先用 App 内置的；没有就首次启动时下载。
+            if !fm.fileExists(atPath: modelURL.path) {
+                if let bundled = Bundle.main.url(forResource: "model", withExtension: "txt.gz") {
+                    try? fm.copyItem(at: bundled, to: modelURL)
+                } else {
+                    await Self.downloadModelIfNeeded(to: modelURL)
+                }
+            }
 
             let missingConfig = !fm.fileExists(atPath: configURL.path)
             let missingModel = !fm.fileExists(atPath: modelURL.path)
@@ -178,6 +184,25 @@ final class GameStore: ObservableObject {
                 BootLog.write("engine.start() 返回，等待 query_version")
                 self.startStartupTimeout()
             }
+        }
+    }
+
+    /// 下载模型到指定路径；失败只记日志，由后面的「缺少模型」检查给出用户可见错误。
+    private nonisolated static func downloadModelIfNeeded(to destination: URL) async {
+        BootLog.write("模型缺失，开始下载 b10c128（约 15MB）")
+        do {
+            let (tmpURL, response) = try await URLSession.shared.download(from: modelRemoteURL)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                BootLog.write("模型下载失败：HTTP \(http.statusCode)")
+                return
+            }
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.moveItem(at: tmpURL, to: destination)
+            let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path)
+            let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+            BootLog.write("模型下载完成（\(size / 1024 / 1024) MB）")
+        } catch {
+            BootLog.write("模型下载失败：\(error.localizedDescription)")
         }
     }
 

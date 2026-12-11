@@ -48,7 +48,6 @@ targets:
       - path: Qingxia/bridge
       - path: Qingxia/config
       - path: Qingxia/Assets.xcassets
-      - path: Qingxia/Resources
 
       # ---- KataGo C++ 源码（Eigen CPU 后端）----
       - path: katago/cpp
