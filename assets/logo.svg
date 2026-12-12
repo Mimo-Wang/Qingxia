@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="青霞">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="青霞">
   <title>青霞</title>
   <defs>
     <radialGradient id="paper" cx="0.44" cy="0.36" r="0.82">
@@ -16,11 +16,6 @@
       <stop offset="0.55" stop-color="#E3A198" stop-opacity="0.13"/>
       <stop offset="1" stop-color="#E3A198" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3F8E88" stop-opacity="0.75"/>
-      <stop offset="0.5" stop-color="#C0A066" stop-opacity="0.6"/>
-      <stop offset="1" stop-color="#B47C72" stop-opacity="0.7"/>
-    </linearGradient>
     <radialGradient id="blackStone" cx="0.33" cy="0.24" r="0.95">
       <stop offset="0" stop-color="#55636A"/>
       <stop offset="0.28" stop-color="#242E33"/>
@@ -31,39 +26,26 @@
       <stop offset="0.45" stop-color="#FDFBF4"/>
       <stop offset="1" stop-color="#D3C9B5"/>
     </radialGradient>
-    <filter id="drop" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="5"/>
-    </filter>
-    <clipPath id="tile">
-      <rect x="12" y="12" width="488" height="488" rx="110"/>
-    </clipPath>
   </defs>
 
-  <g clip-path="url(#tile)">
-    <rect x="12" y="12" width="488" height="488" fill="url(#paper)"/>
-    <rect x="12" y="12" width="488" height="488" fill="url(#qing)"/>
-    <rect x="12" y="12" width="488" height="488" fill="url(#xia)"/>
+  <!-- 不透明方形画布：由系统套用圆角遮罩，图标本身不内嵌圆角与阴影 -->
+  <rect width="1024" height="1024" fill="url(#paper)"/>
+  <rect width="1024" height="1024" fill="url(#qing)"/>
+  <rect width="1024" height="1024" fill="url(#xia)"/>
 
-    <g stroke="#1F2B2A" stroke-opacity="0.2" stroke-width="1.9">
-      <path d="M60 0V512 M136 0V512 M212 0V512 M288 0V512 M364 0V512 M440 0V512"/>
-      <path d="M0 60H512 M0 136H512 M0 212H512 M0 288H512 M0 364H512 M0 440H512"/>
-    </g>
-
-    <g fill="#1F2B2A" fill-opacity="0.5">
-      <circle cx="212" cy="212" r="3.2"/><circle cx="288" cy="212" r="3.2"/><circle cx="364" cy="212" r="3.2"/>
-      <circle cx="212" cy="288" r="3.2"/><circle cx="288" cy="288" r="3.2"/><circle cx="364" cy="288" r="3.2"/>
-      <circle cx="212" cy="364" r="3.2"/><circle cx="288" cy="364" r="3.2"/><circle cx="364" cy="364" r="3.2"/>
-    </g>
-
-    <circle cx="216" cy="369" r="35" fill="#2A302E" opacity="0.3" filter="url(#drop)"/>
-    <circle cx="368" cy="217" r="35" fill="#2A302E" opacity="0.22" filter="url(#drop)"/>
-
-    <circle cx="212" cy="364" r="35" fill="url(#blackStone)"/>
-    <circle cx="212" cy="364" r="34.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.2"/>
-
-    <circle cx="364" cy="212" r="35" fill="url(#whiteStone)"/>
-    <circle cx="364" cy="212" r="34.2" fill="none" stroke="#8A8474" stroke-opacity="0.5" stroke-width="1.4"/>
+  <!-- 只保留格线，端点延伸至画布边缘，呈现棋盘局部的俯视裁切 -->
+  <g stroke="#1F2B2A" stroke-opacity="0.24" stroke-width="3.8">
+    <path d="M120 0V1024 M272 0V1024 M424 0V1024 M576 0V1024 M728 0V1024 M880 0V1024"/>
+    <path d="M0 120H1024 M0 272H1024 M0 424H1024 M0 576H1024 M0 728H1024 M0 880H1024"/>
   </g>
 
-  <rect x="13" y="13" width="486" height="486" rx="109" fill="none" stroke="url(#rim)" stroke-width="2"/>
+  <!-- O = (576,576)。右侧 (728,576) 白子；左上 (424,424) 白子；左下 (424,728) 黑子。 -->
+  <circle cx="728" cy="576" r="70" fill="url(#whiteStone)"/>
+  <circle cx="728" cy="576" r="68.4" fill="none" stroke="#8A8474" stroke-opacity="0.5" stroke-width="2.8"/>
+
+  <circle cx="424" cy="424" r="70" fill="url(#whiteStone)"/>
+  <circle cx="424" cy="424" r="68.4" fill="none" stroke="#8A8474" stroke-opacity="0.5" stroke-width="2.8"/>
+
+  <circle cx="424" cy="728" r="70" fill="url(#blackStone)"/>
+  <circle cx="424" cy="728" r="68.4" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2.4"/>
 </svg>
