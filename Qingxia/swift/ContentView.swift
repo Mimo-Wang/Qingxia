@@ -83,12 +83,20 @@ struct ContentView: View {
                 ScrollView { panel }.frame(width: min(420, max(322, size.width * 0.305)))
             }
         } else {
-            ScrollView {
-                VStack(spacing: 4) {
-                    board(max(180, min(size.width - 20, size.height * 0.63)))
-                    panel
-                }.frame(maxWidth: .infinity)
-            }.scrollDismissesKeyboard(.interactively)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(spacing: 4) {
+                        board(max(180, min(size.width - 20, size.height * 0.63))).id("board")
+                        panel
+                    }.frame(maxWidth: .infinity)
+                }.scrollDismissesKeyboard(.interactively)
+                .onChange(of: store.selectedCandidate?.move) { _, choice in
+                    if choice != nil { scroll.scrollTo("board", anchor: .top) }
+                }
+                .onChange(of: comparison?.id) { _, node in
+                    if node != nil { scroll.scrollTo("board", anchor: .top) }
+                }
+            }
         }
     }
 
@@ -112,6 +120,15 @@ struct ContentView: View {
             BoardView(store: store).frame(width: edge, height: edge)
                 .shadow(color: .black.opacity(0.13), radius: 5, y: 3)
             contextBar
+            if store.selectedCandidate != nil && store.pendingMove == nil {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(Array(store.pvMoves.enumerated()), id: \.offset) { index, move in
+                            Text("\(index + 1). \(ReviewStyle.move(move, size: store.boardSize))")
+                        }
+                    }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
             navigation
         }.frame(width: edge).padding(.vertical, 6)
     }
