@@ -57,14 +57,8 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Download KataGo b18 model (~98 MB)
-        run: |
-          set -euo pipefail
-          mkdir -p Qingxia/Resources
-          curl -L --retry 3 --fail \
-            -o Qingxia/Resources/kata1-b18c384nbt.bin.gz \
-            https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b18c384nbt-s9996604416-d4316597426.bin.gz
-          ls -lh Qingxia/Resources/
+      - name: Run regression tests
+        run: bash scripts/test-review.sh
 
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
