@@ -10,6 +10,7 @@
 //  4. 该文件用 .mm 仅为兼容 ObjC++ 工程；实现本身是纯 C++。
 
 #include "KataGoAnalysisBridge.h"
+#include "QueueInBuf.h"
 
 #include <atomic>
 #include <chrono>
@@ -26,7 +27,10 @@
 #include <utility>
 #include <vector>
 
-#include <unistd.h> // chdir
+#include <unistd.h>
+#include <limits.h>
+#include "external/nlohmann_json/json.hpp"
+#include "neuralnet/nninputs.h"
 #include <os/proc.h> // os_proc_available_memory
 
 #include "main.h" // KataGo: namespace MainCmds { int analysis(const vector<string>&); }
@@ -36,50 +40,13 @@ extern "C" void qx_probe_stage(const char* tag);
 
 namespace {
 
-class QueueInBuf final : public std::streambuf {
-public:
-  void push(std::string line) {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      // 引擎线程已经退出（模型/配置加载失败等）后，不再堆积永远没人读的请求。
-      if (closed_) return;
-      queue_.push_back(std::move(line));
-    }
-    cv_.notify_one();
-  }
+using qx::QueueInBuf;
 
-  void close() {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      closed_ = true;
-    }
-    cv_.notify_all();
-  }
-
-protected:
-  int_type underflow() override {
-    if (gptr() != nullptr && gptr() < egptr()) {
-      return traits_type::to_int_type(*gptr());
-    }
-    std::unique_lock<std::mutex> lock(mutex_);
-    cv_.wait(lock, [this] { return closed_ || !queue_.empty(); });
-    if (queue_.empty()) {
-      return traits_type::eof();
-    }
-    current_ = std::move(queue_.front());
-    queue_.pop_front();
-    char* begin = current_.data();
-    setg(begin, begin, begin + current_.size());
-    return traits_type::to_int_type(*gptr());
-  }
-
-private:
-  std::mutex mutex_;
-  std::condition_variable cv_;
-  std::deque<std::string> queue_;
-  std::string current_;
-  bool closed_ = false;
-};
+std::mutex processStreams;
+std::string bridgeError(const std::string& message) {
+  nlohmann::json value = {{"error", "KataGo bridge: " + message}};
+  return value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
 
 // 只把启动阶段的前若干行同步写进探针文件（fsync 每条，量大时太慢）。
 // 这样即使进程在下一行之前被系统杀掉，引擎自己的日志（包括 FATAL ERROR 文本）
@@ -106,7 +73,7 @@ protected:
       line.swap(buffer_);
       // 同步落盘（仅启动阶段的前若干行），避免“进程先死、主线程还没来得及写 BootLog”。
       int mirrored = qx_mirrored_engine_lines.fetch_add(1);
-      if (mirrored < QX_MAX_MIRRORED_ENGINE_LINES) {
+      if (!prefix_.empty() && mirrored < QX_MAX_MIRRORED_ENGINE_LINES) {
         qx_probe_stage((prefix_ + line).c_str());
       }
       // KataGo 的写线程可能并发调用 cout；handler_ 必须是线程安全的，
@@ -199,24 +166,29 @@ void KataGoAnalysisBridge::start() {
   qx_log_available_memory("bridge: start()");
   qx_probe_stage("bridge: spawning engine worker thread");
 
-  // 心跳：每 250ms 记录一次存活与可用内存。进程若被 SIGKILL（jetsam 等），
-  // 探针会停在最后一次心跳，从而区分「秒死」和「跑了一会儿才死」。
-  std::thread([]() {
-    for (int i = 0; i < 60; i++) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(250));
-      qx_log_available_memory("heartbeat");
-    }
-  }).detach();
-
+  try {
   impl_->worker = std::thread([this]() {
     Impl& self = *impl_;
 
+    // The standard streams, cwd and ScoreValue tables are process-wide.
+    std::unique_lock<std::mutex> lock(processStreams, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      self.inBuf->close();
+      self.handler(bridgeError("another engine is active"));
+      return;
+    }
+    qx_mirrored_engine_lines = 0;
     qx_probe_stage("worker: thread started");
     qx_log_available_memory("worker: before chdir");
 
     // KataGo 会把日志写到当前工作目录，先切到沙箱可写目录。
+    char cwd[PATH_MAX] = {};
     if (!self.options.workingDirectory.empty()) {
-      ::chdir(self.options.workingDirectory.c_str());
+      if (!::getcwd(cwd, sizeof(cwd)) || ::chdir(self.options.workingDirectory.c_str()) != 0) {
+        self.inBuf->close();
+        self.handler(bridgeError("working directory unavailable"));
+        return;
+      }
     }
 
     // 替换全局流。注意这是进程级替换，App 内其他线程不要并发使用 cout。
@@ -245,31 +217,30 @@ void KataGoAnalysisBridge::start() {
 
     try {
       qx_probe_stage("worker: entering MainCmds::analysis (loading config+model)");
-      MainCmds::analysis(args);
-      qx_probe_stage("worker: MainCmds::analysis returned");
-      qx_log_available_memory("worker: after analysis");
+      const int status = MainCmds::analysis(args);
+      if (status != 0) self.handler(bridgeError("analysis exited with status " + std::to_string(status)));
+      else self.handler("{\"action\":\"bridge_exit\"}");
     } catch (const std::exception& e) {
-      qx_probe_stage("worker: caught exception");
-      std::string what = e.what();
-      // JSON 转义，避免异常文本里的引号破坏 JSON。
-      std::string esc;
-      for (char c : what) {
-        if (c == '"' || c == '\\') { esc.push_back('\\'); esc.push_back(c); }
-        else if (c == '\n') { esc += "\\n"; }
-        else { esc.push_back(c); }
-      }
-      self.handler(std::string("{\"error\":\"KataGo bridge: ") + esc + "\"}");
+      qx_probe_stage(e.what());
+      self.handler(bridgeError(e.what()));
     } catch (...) {
       qx_probe_stage("worker: caught unknown exception");
-      self.handler("{\"error\":\"KataGo bridge: unknown exception\"}");
+      self.handler(bridgeError("unknown exception"));
     }
-
+    // On a config/model error analysis() skips its normal cleanup. Safe
+    // even after a normal return: freeTables() checks initialization.
+    ScoreValue::freeTables();
+    if (cwd[0] && ::chdir(cwd) != 0) qx_probe_stage("bridge: cannot restore cwd");
     // 恢复全局流。
     std::cerr.rdbuf(oldErr);
     std::cout.rdbuf(oldOut);
     std::cin.rdbuf(oldIn);
     self.inBuf->close();
   });
+  } catch (const std::exception& e) {
+    impl_->inBuf->close();
+    impl_->handler(bridgeError(e.what()));
+  }
 }
 
 void KataGoAnalysisBridge::send(const std::string& jsonLine) {

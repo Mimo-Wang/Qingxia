@@ -1,81 +1,21 @@
-# Qingxia — KataGo iPadOS 起始工具包
+# 青霞 · Qingxia
 
-本目录是配合 `KataGo-iPadOS-技术路线报告.md` 的**参考骨架**，不是开箱即用的完整工程。
+iPadOS 18+ 围棋复盘工具。SwiftUI、进程内 KataGo Analysis 和 Eigen CPU 后端。使用 iPad Pro M4 测试时，请先备份原有棋谱。
 
-## 目录内容
+## 构建与安装
 
-| 文件 | 用途 |
-|---|---|
-| `Qingxia/bridge/KataGoAnalysisBridge.h/.mm` | 进程内运行 KataGo analysis：替换 `cin/cout/cerr` 的 streambuf 为线程安全队列，然后调用 `MainCmds::analysis()` |
-| `Qingxia/bridge/KataGoAnalysisBridgeObjC.h/.mm` | Objective-C 外壳，把 C++ 桥暴露给 Swift，并把回调切回主线程 |
-| `Qingxia/swift/KataGoEngine.swift` | Swift 侧请求/响应模型与引擎封装；按 `id` + `turnNumber` 匹配结果 |
-| `Qingxia/swift/QingxiaApp.swift` | App 入口，注入 `GameStore` |
-| `Qingxia/swift/ContentView.swift` | 主界面：分栏布局、工具栏、SGF 导入导出 |
-| `Qingxia/swift/GameStore.swift` | 对局/引擎状态、落子、分析调度、胜率序列 |
-| `Qingxia/swift/GoBoard.swift` | 轻量围棋规则、GTP/SGF 坐标转换、SGF 解析与导出 |
-| `Qingxia/swift/BoardView.swift` | `Canvas` 棋盘：棋子、候选圆点、PV 数字、ownership/policy 热图 |
-| `Qingxia/swift/CandidateListView.swift` | 候选手列表（胜率/目差/LCB/访问数），点击显示 PV |
-| `Qingxia/swift/AnalysisPanel.swift` | 当前局面指标、Swift Charts 胜率曲线、引擎日志 |
-| `Qingxia/swift/SettingsView.swift` | 棋盘路数、贴目、规则、访问数、热图模式 |
-| `Qingxia/config/analysis_ipad.cfg` | iPad Pro M4 配置（Eigen CPU 后端、4 个 NN 线程、缓存 2^16） |
-| `scripts/build_ipa.sh` | 本地 Mac：`xcodebuild archive` + `exportArchive` 生成 IPA |
-| `scripts/build_ipa_unsigned.sh` | **无 Mac**：在云端 Mac / CI 上生成未签名 IPA，交给 Sideloadly 重签 |
-| `scripts/ExportOptions.plist` | ad-hoc 导出配置模板 |
-| `scripts/Qingxia.entitlements` | 大内存 entitlement 模板（需 profile 授权） |
-| `.github/workflows/build-ipa.yml` | **GitHub Actions 云编译工作流**：公开仓库免费 macOS 运行器 |
-| `scripts/build-ipa-workflow.yml` | 上述工作流的模板副本 |
-| `project.yml` | XcodeGen 工程骨架，云端自动生成 `.xcodeproj`，无需本地 Xcode |
+1. 在 GitHub Actions 的 [Build Qingxia iPad IPA](https://github.com/Mimo-Wang/Qingxia/actions/workflows/build-ipa.yml) 选择 Run workflow，选择需要测试的分支（本次为 `feature/m4-review`）。默认工作流只自动构建 main/master。现有工作流仍下载旧 b18 资源，工程不打包它。如果下载失败，可在工作流移除 Download KataGo b18 model 这一步。
+2. 从对应运行下载 Qingxia-ipa，解压后将 IPA 交给自己的签名工具重签侧载。尽量保持原有签名身份与 Bundle ID。删除旧 App 会丢失其容器中的数据。
+3. 首次启动自动缓存 b10c128。如果无法联网，在其他设备下载[官方权重](https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b10c128-s1141046784-d204142634.txt.gz)，保持 gzip 压缩，用“文件”保存后在应用设置中导入。文件名可为 `model.txt.gz`。只接受这个版本，大小 14,466,254 字节，SHA-256 `3d8a24697ba25fe4da39af4c2b6bd405907b0ad8295322f5a550fa2d8fe4a2f4`。无模型时仍可打谱。
 
-## 性能与当前选择
+## 复盘
 
-交互式分析最初用 `b18c384nbt` + 单 Eigen 线程，慢到没法用（单线程约 3 visits/s，
-300 visits 要一两分钟）。现在改为：
+- 从棋谱库导入单局 UTF-8 SGF，编辑存入 Documents/SGF。支持根节点摆子、让子、注释和嵌套变化。单文件上限 8 MiB，节点上限 20,000，路径深度上限 2,048。中途摆子或棋谱集合请先拆分。导出前检查变化和注释。
+- 退回后另下会创建分支。选择候选查看 PV，确认后落子或加入变化。试算所选点时显示落子后的结果。整盘分析按当前分支运行，曲线用黑方视角，恶手按实际落子方相邻已完成结果计算。默认损失 3 目或 10 个胜率百分点，可在设置调整。结果随搜索预算变化，仅供参考。
+- 引擎等待版本握手，分析中若连续 15 秒无有效回包会提示错误。检查诊断日志和模型后重试。内存告警或过热后请先等待资源恢复。
 
-- 模型 `b10c128`（v8，约 4M 参数，计算量约为 b18 的 1/6，权重约 15MB）；
-  它不再打进 IPA，首次启动时从 katagotraining.org 下载并缓存到 Application Support，
-  所以 IPA 只有几 MB；
-- `numEigenThreadsPerModel = 4`：四个 NN 线程各持一份权重，并行评估；
-- 300 visits 的分析从分钟级降到秒级。
+## 验证
 
-想恢复更强棋力，可以换回 b18（内存允许时）或改用 CoreML/ANE 后端；后者本仓库暂未实现，
-需要把 `metalbackend.swift` + CoreML mlpackage 一并接进来。
+macOS 安装 Xcode 命令行工具后，在仓库根目录执行 `bash scripts/test-review.sh`，覆盖输入队列、树、恶手与请求隔离、文件库。还需单独运行 iOS Release 构建验证 SwiftUI 和 ObjC++ 集成。
 
-## 已知坑：Eigen 后端的内存放大
-
-Eigen（纯 CPU）后端有两处内存放大，改配置时必须知道：
-
-1. 每个 NN server 线程都会**深拷贝一整份权重**；
-2. 3×3 卷积的核会被重排成 Winograd 形式，占用约为直接权重的 **4 倍**。
-
-以 b18c384nbt（v14，26.1M 参数）为例：直接权重约 100MB，但单个 Eigen 线程实际约 **368MB**。
-默认线程数是 `min(numAnalysisThreads × numSearchThreadsPerAnalysisThread, CPU 核数)`，在 M4 上就是 4，
-也就是约 1.5GB——旁加载的 App 会在启动引擎的瞬间被 jetsam 杀掉，或在线程里触发 `std::bad_alloc`
-逃出 `std::thread` → `std::terminate` → `abort`，表现就是「点启动引擎立即闪退、无任何日志」。
-当前内置的 b10c128 单线程只有约 50~60MB，4 线程约 220MB，所以可以放心开 4 个 NN 线程。
-
-因此在 `USE_EIGEN_BACKEND` 构建下：
-
-- 必须用 `numEigenThreadsPerModel` 控制 NN 线程数（`numNNServerThreadsPerModel` 会被忽略）；
-- `nnMaxBatchSize` 会被固定为 4，配置值无效；
-- 换回 b18/b28 等大网络时，按内存把线程数降到 1~2，否则会重现上面的崩溃。
-
-## 坑：TCLAP 会吃掉 args[0]
-
-进程内桥调用 `MainCmds::analysis(args)` 时，`args` 最后会交给 TCLAP 的
-`CmdLine::parse(std::vector<std::string>&)`，而它会先执行
-`_progName = args.front(); args.erase(args.begin());`
-（`external/tclap-1.2.2/include/tclap/CmdLine.h:450`）。
-
-KataGo 自己的 `main()` 传的 `subArgs[0]` 是子命令名 `"analysis"`，所以桥接层也必须补一个
-“程序名”占位：
-
-```cpp
-std::vector<std::string> args = {
-    "qingxia-katago-analysis",   // TCLAP 会把它当程序名丢掉
-    "-config", configPath,
-    "-model", modelPath,
-};
-```
-
-少了这一项，`-config` 会被丢掉，配置路径变成非法位置参数，TCLAP 打印 usage 后**直接
-`exit(1)`**——没有异常、没有信号，App 表现为「点启动引擎后瞬间消失」，任何崩溃日志都抓不到。
+真机检查：空盘握手及首包、快速切换同手数分支、试算与取消、[让子样例](Tests/variations.sgf)导出再读、横竖屏及分屏、断网导入和前后台恢复。记录模型、线程数、首包秒数、访问数/秒、持续分析 20 分钟前后温度状态及内存峰值。用相同局面和预算比较 2 与 4 线程。启动时可用内存至少 1024 MiB 默认用 4 线程，否则用 2 线程。若要强制比较，可在测试构建中调整 KataGoEngine.start 的 threads 常量。系统仍可能因资源压力终止进程。

@@ -1,191 +1,175 @@
 import SwiftUI
-import Foundation
+
+/// One transform for rendering, Pencil hover and touch, including the coordinate gutter.
+private struct GridGeometry {
+    let n: Int
+    let side: CGFloat
+    let step: CGFloat
+    let inset: CGFloat
+
+    init(_ n: Int, _ side: CGFloat, coordinates: Bool) {
+        self.n = n
+        self.side = side
+        step = side / (CGFloat(n - 1) + (coordinates ? 2.55 : 1.38))
+        inset = (side - CGFloat(n - 1) * step) / 2
+    }
+
+    func point(_ x: Int, _ y: Int) -> CGPoint {
+        CGPoint(x: inset + CGFloat(x) * step, y: inset + CGFloat(y) * step)
+    }
+
+    func hit(_ location: CGPoint) -> Int? {
+        guard step > 0 else { return nil }
+        let x = Int(((location.x - inset) / step).rounded())
+        let y = Int(((location.y - inset) / step).rounded())
+        guard (0..<n).contains(x), (0..<n).contains(y) else { return nil }
+        return y * n + x
+    }
+}
 
 struct BoardView: View {
     @ObservedObject var store: GameStore
+    @AppStorage("board.coordinates") private var coordinates = true
+    @AppStorage("board.numbers") private var numbers = false
+    @AppStorage("board.candidates") private var hints = true
+    @State private var hover: Int?
 
     var body: some View {
         GeometryReader { geo in
-            let cell = min(geo.size.width, geo.size.height) * 0.9 / CGFloat(max(1, store.boardSize - 1))
-            let gridSide = cell * CGFloat(max(1, store.boardSize - 1))
-            let ox = (geo.size.width - gridSide) / 2
-            let oy = (geo.size.height - gridSide) / 2
-
-            ZStack {
-                Canvas { context, _ in
-                    drawBoard(context: context, cell: cell, ox: ox, oy: oy)
-                    drawHeatmap(context: context, cell: cell, ox: ox, oy: oy)
-                    drawCandidates(context: context, cell: cell, ox: ox, oy: oy)
-                    drawStones(context: context, cell: cell, ox: ox, oy: oy)
-                    drawPV(context: context, cell: cell, ox: ox, oy: oy)
+            let g = GridGeometry(store.boardSize, min(geo.size.width, geo.size.height), coordinates: coordinates)
+            Canvas { context, _ in
+                drawGrid(context, g)
+                drawPosition(context, g)
+            }
+            .frame(width: g.side, height: g.side)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let p): hover = g.hit(p)
+                case .ended: hover = nil
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture { location in
-                let x = Int(round((location.x - ox) / cell))
-                let y = Int(round((location.y - oy) / cell))
-                guard x >= 0, x < store.boardSize, y >= 0, y < store.boardSize else { return }
-                let dx = location.x - (ox + cell * CGFloat(x))
-                let dy = location.y - (oy + cell * CGFloat(y))
-                guard hypot(dx, dy) <= cell * 0.48 else { return }
-                store.play(x: x, y: y)
+            .onTapGesture { point in
+                guard let i = g.hit(point) else { return }
+                store.tap(x: i % g.n, y: i / g.n)
+            }
+            .accessibilityLabel("\(g.n) 路棋盘，第 \(store.currentTurn) 手")
+            .accessibilityChildren {
+                ForEach(0..<(g.n * g.n), id: \.self) { i in
+                    let x = i % g.n, y = i / g.n
+                    let stone = store.position.stone(x: x, y: y)
+                    let name = stone == .empty ? "空" : (stone == .black ? "黑" : "白")
+                    Button("\(GoCoords.kataGo(x: x, y: y, size: g.n)) \(name)") { store.tap(x: x, y: y) }
+                        .frame(width: g.step, height: g.step).position(g.point(x, y))
+                }
             }
         }
         .aspectRatio(1, contentMode: .fit)
     }
 
-    // MARK: - 绘制
-
-    private func drawBoard(context: GraphicsContext, cell: CGFloat, ox: CGFloat, oy: CGFloat) {
-        let n = store.boardSize
-        let boardRect = CGRect(
-            x: ox - cell * 0.65,
-            y: oy - cell * 0.65,
-            width: cell * CGFloat(n - 1) + cell * 1.3,
-            height: cell * CGFloat(n - 1) + cell * 1.3
-        )
-        context.fill(Path(roundedRect: boardRect, cornerRadius: cell * 0.12),
-                     with: .color(Color(red: 0.87, green: 0.70, blue: 0.46)))
-
+    private func drawGrid(_ c: GraphicsContext, _ g: GridGeometry) {
+        let side = g.side, d = g.step
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
+        let wood = Gradient(colors: [Color(red: 0.99, green: 0.84, blue: 0.60),
+                                     Color(red: 0.93, green: 0.74, blue: 0.46),
+                                     Color(red: 0.87, green: 0.65, blue: 0.37)])
+        c.fill(Path(roundedRect: rect, cornerRadius: 10), with: .linearGradient(wood, startPoint: .zero, endPoint: CGPoint(x: side, y: side)))
+        let ink = Color(red: 0.20, green: 0.13, blue: 0.08)
         var grid = Path()
-        for i in 0..<n {
-            let offset = cell * CGFloat(i)
-            grid.move(to: CGPoint(x: ox, y: oy + offset))
-            grid.addLine(to: CGPoint(x: ox + cell * CGFloat(n - 1), y: oy + offset))
-            grid.move(to: CGPoint(x: ox + offset, y: oy))
-            grid.addLine(to: CGPoint(x: ox + offset, y: oy + cell * CGFloat(n - 1)))
+        for i in 0..<g.n {
+            grid.move(to: g.point(i, 0)); grid.addLine(to: g.point(i, g.n - 1))
+            grid.move(to: g.point(0, i)); grid.addLine(to: g.point(g.n - 1, i))
+            if coordinates, GoCoords.letters.indices.contains(i) {
+                let p = g.point(i, i)
+                for edge in [g.inset * 0.32, side - g.inset * 0.32] {
+                    label(String(GoCoords.letters[i]), CGPoint(x: p.x, y: edge), min(15, d * 0.45), ink, c)
+                    label(String(g.n - i), CGPoint(x: edge, y: p.y), min(15, d * 0.45), ink, c)
+                }
+            }
         }
-        context.stroke(grid, with: .color(Color.black.opacity(0.82)), lineWidth: max(0.6, cell * 0.035))
-
-        let stars: [Int]
-        switch n {
-        case 19: stars = [3, 9, 15]
-        case 13: stars = [3, 6, 9]
-        case 9: stars = [2, 4, 6]
-        default: stars = []
-        }
-        for y in stars {
-            for x in stars {
-                let p = center(x: x, y: y, cell: cell, ox: ox, oy: oy)
-                let r = max(1.5, cell * 0.07)
-                context.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
-                             with: .color(.black))
+        c.stroke(grid, with: .color(ink.opacity(0.86)), lineWidth: max(0.55, min(1.15, d * 0.03)))
+        c.stroke(Path(rect.insetBy(dx: g.inset, dy: g.inset)), with: .color(ink), lineWidth: 1.2)
+        let stars: [Int] = g.n == 19 ? [3,9,15] : (g.n == 13 ? [3,6,9] : (g.n == 9 ? [2,4,6] : []))
+        for x in stars {
+            for y in stars where g.n == 19 || (x == g.n / 2) == (y == g.n / 2) {
+                c.fill(disc(g.point(x, y), max(1.5, d * 0.092)), with: .color(ink))
             }
         }
     }
 
-    private func drawHeatmap(context: GraphicsContext, cell: CGFloat, ox: CGFloat, oy: CGFloat) {
-        let n = store.boardSize
-        switch store.heatmap {
-        case .none:
-            return
-        case .ownership:
-            guard let values = store.ownership else { return }
-            for y in 0..<n {
-                for x in 0..<n {
-                    let idx = y * n + x
-                    guard idx < values.count else { continue }
-                    let v = values[idx]
-                    let color: Color
-                    let opacity = min(0.6, abs(v) * 0.6)
-                    if v >= 0 {
-                        color = Color.black.opacity(opacity)
-                    } else {
-                        color = Color.white.opacity(opacity)
-                    }
-                    let p = center(x: x, y: y, cell: cell, ox: ox, oy: oy)
-                    let side = cell * 0.88
-                    context.fill(Path(CGRect(x: p.x - side / 2, y: p.y - side / 2, width: side, height: side)),
-                                 with: .color(color))
-                }
-            }
-        case .policy:
-            guard let values = store.policy else { return }
-            for y in 0..<n {
-                for x in 0..<n {
-                    let idx = y * n + x
-                    guard idx < values.count else { continue }
-                    let opacity = min(0.65, max(0, values[idx]) * 2.5)
-                    let p = center(x: x, y: y, cell: cell, ox: ox, oy: oy)
-                    let side = cell * 0.88
-                    context.fill(Path(CGRect(x: p.x - side / 2, y: p.y - side / 2, width: side, height: side)),
-                                 with: .color(Color.red.opacity(opacity)))
-                }
-            }
-        }
-    }
-
-    private func drawCandidates(context: GraphicsContext, cell: CGFloat, ox: CGFloat, oy: CGFloat) {
-        let candidates = Array(store.candidates.prefix(10))
-        guard let best = candidates.first?.winrate else { return }
-        for info in candidates {
-            guard let point = GoCoords.parseKataGo(info.move, size: store.boardSize) else { continue }
-            let p = center(x: point.x, y: point.y, cell: cell, ox: ox, oy: oy)
-            let relative = (info.winrate ?? best) - best
-            let base: Color = relative >= -0.001 ? .green : .blue
-            let opacity = min(0.75, 0.25 + Double(info.visits ?? 0) / 2000.0)
-            let radius = cell * 0.42
-            context.fill(Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius,
-                                                width: radius * 2, height: radius * 2)),
-                         with: .color(base.opacity(opacity)))
-            context.stroke(Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius,
-                                                  width: radius * 2, height: radius * 2)),
-                           with: .color(base.opacity(min(1, opacity + 0.2))),
-                           lineWidth: max(0.8, cell * 0.04))
-        }
-    }
-
-    private func drawStones(context: GraphicsContext, cell: CGFloat, ox: CGFloat, oy: CGFloat) {
-        let n = store.boardSize
-        for y in 0..<n {
-            for x in 0..<n {
-                let stone = store.position.stone(x: x, y: y)
-                guard stone != .empty else { continue }
-                let p = center(x: x, y: y, cell: cell, ox: ox, oy: oy)
-                let radius = cell * 0.46
-                let rect = CGRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2)
-
-                if stone == .black {
-                    context.fill(Path(ellipseIn: rect),
-                                 with: .radialGradient(
-                                    Gradient(colors: [Color(white: 0.32), Color(white: 0.06)]),
-                                    center: CGPoint(x: p.x - radius * 0.25, y: p.y - radius * 0.3),
-                                    startRadius: 0,
-                                    endRadius: radius * 1.4))
-                } else {
-                    context.fill(Path(ellipseIn: rect),
-                                 with: .radialGradient(
-                                    Gradient(colors: [.white, Color(white: 0.78)]),
-                                    center: CGPoint(x: p.x - radius * 0.25, y: p.y - radius * 0.3),
-                                    startRadius: 0,
-                                    endRadius: radius * 1.4))
-                }
-
-                if let last = store.position.lastMove, !last.isPass, last.x == x, last.y == y {
-                    let markerRadius = radius * 0.28
-                    let markerColor: Color = stone == .black ? .white : .black
-                    context.stroke(Path(ellipseIn: CGRect(x: p.x - markerRadius, y: p.y - markerRadius,
-                                                          width: markerRadius * 2, height: markerRadius * 2)),
-                                   with: .color(markerColor.opacity(0.9)),
-                                   lineWidth: max(1, cell * 0.045))
-                }
-            }
-        }
-    }
-
-    private func drawPV(context: GraphicsContext, cell: CGFloat, ox: CGFloat, oy: CGFloat) {
+    private func drawPosition(_ c: GraphicsContext, _ g: GridGeometry) {
+        // Replay PV locally so captures, passes, and reoccupation are reflected in the preview only.
+        var position = store.position
         let pv = store.pvMoves
-        guard !pv.isEmpty else { return }
-        for (i, move) in pv.enumerated() where !move.isPass {
-            let p = center(x: move.x, y: move.y, cell: cell, ox: ox, oy: oy)
-            let text = Text("\(i + 1)")
-                .font(.system(size: cell * 0.46, weight: .bold))
-                .foregroundColor(move.color == .black ? .white : .black)
-            context.draw(text, at: p)
+        var labels: [Int: Int] = [:]
+        if pv.isEmpty && numbers {
+            for (index, move) in store.moves.enumerated() where !move.isPass {
+                labels[move.y * g.n + move.x] = index + 1
+            }
+        }
+        for (index, move) in pv.enumerated() {
+            guard position.play(move) else { break }
+            if !move.isPass { labels[move.y * g.n + move.x] = index + 1 }
+        }
+        let values = store.heatmap == .ownership ? store.ownership : store.policy
+        let d = g.step
+        for (i, stone) in position.stones.enumerated() {
+            let p = g.point(i % g.n, i / g.n)
+            if pv.isEmpty, store.heatmap != .none, let values, values.indices.contains(i) {
+                let v = values[i]
+                if store.heatmap == .ownership {
+                    let color: Color = v > 0 ? .black : .white
+                    let width = d * 0.84 * CGFloat(min(1, abs(v)).squareRoot())
+                    c.fill(Path(CGRect(x: p.x - width/2, y: p.y - width/2, width: width, height: width)), with: .color(color.opacity(0.68)))
+                } else if v > 0 {
+                    c.fill(disc(p, d * 0.47), with: .color(Color.red.opacity(min(0.84, v.squareRoot() * 2))))
+                }
+            }
+            guard stone != .empty else { continue }
+            drawStone(stone, c, p, d)
+            let ink: Color = stone == .black ? .white : .black
+            if let number = labels[i] {
+                label(String(number), p, d * (number > 99 ? 0.35 : 0.46), ink, c)
+            } else if let last = position.lastMove, !last.isPass, last.y * g.n + last.x == i {
+                c.stroke(disc(p, d * 0.16), with: .color(ink), lineWidth: max(1.35, d * 0.055))
+            }
+        }
+        if pv.isEmpty && hints && store.heatmap == .none {
+            for (index, info) in store.candidates.prefix(10).enumerated() {
+                guard let xy = GoCoords.parseKataGo(info.move, size: g.n) else { continue }
+                let p = g.point(xy.x, xy.y)
+                c.fill(disc(p, d * 0.455), with: .color(ReviewStyle.rank(index)))
+                if d >= 32 {
+                    let percent = info.winrate.map { String(format: "%.0f%%", $0 * 100) } ?? "—"
+                    label("\(index + 1) · \(percent)", CGPoint(x: p.x, y: p.y - d * 0.12), d * 0.20, .white, c)
+                    label(ReviewStyle.score(info.scoreLead), CGPoint(x: p.x, y: p.y + d * 0.12), d * 0.235, .white, c)
+                } else {
+                    label(String(index + 1), p, d * 0.49, .white, c)
+                }
+            }
+        }
+        if let pending = store.pendingMove {
+            let p = g.point(pending.x, pending.y)
+            drawStone(pending.color, c, p, d)
+            c.stroke(disc(p, d * 0.52), with: .color(.orange), lineWidth: max(2, d * 0.09))
+        } else if let hover, position.stones.indices.contains(hover), position.stones[hover] == .empty {
+            c.fill(disc(g.point(hover % g.n, hover / g.n), d * 0.43), with: .color((store.nextColor == .black ? Color.black : .white).opacity(0.45)))
         }
     }
 
-    private func center(x: Int, y: Int, cell: CGFloat, ox: CGFloat, oy: CGFloat) -> CGPoint {
-        CGPoint(x: ox + cell * CGFloat(x), y: oy + cell * CGFloat(y))
+    private func drawStone(_ stone: Stone, _ c: GraphicsContext, _ p: CGPoint, _ d: CGFloat) {
+        let r = d * 0.47
+        c.fill(disc(CGPoint(x: p.x + r * 0.05, y: p.y + r * 0.10), r), with: .color(.black.opacity(0.23)))
+        let shades: [Color] = stone == .black ? [Color(white: 0.34), Color(white: 0.10), .black] : [.white, Color(white: 0.95), Color(white: 0.72)]
+        let light = CGPoint(x: p.x - r * 0.32, y: p.y - r * 0.38)
+        c.fill(disc(p, r), with: .radialGradient(Gradient(colors: shades), center: light, startRadius: 0, endRadius: r * 1.5))
+    }
+
+    private func disc(_ p: CGPoint, _ r: CGFloat) -> Path {
+        Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2*r, height: 2*r))
+    }
+
+    private func label(_ text: String, _ p: CGPoint, _ size: CGFloat, _ ink: Color, _ c: GraphicsContext) {
+        c.draw(Text(text).font(.system(size: size, weight: .semibold, design: .rounded)).foregroundColor(ink), at: p)
     }
 }
