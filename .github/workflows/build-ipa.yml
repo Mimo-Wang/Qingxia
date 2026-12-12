@@ -3,7 +3,7 @@ name: Build Qingxia iPad IPA
 # 公开仓库：标准 macOS 运行器免费且不限分钟数。
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, feature/m4-review]
   workflow_dispatch:
 
 jobs:
