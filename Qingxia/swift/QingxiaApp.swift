@@ -1,6 +1,7 @@
 import SwiftUI
 
 @main
+@MainActor
 struct QingxiaApp: App {
     @StateObject private var store = GameStore()
 
@@ -11,11 +12,10 @@ struct QingxiaApp: App {
 
     var body: some Scene {
         WindowGroup {
-            DiagnosticsView()
+            ContentView()
                 .environmentObject(store)
-                .task {
-                    BootLog.write("根视图出现（诊断屏）")
-                }
+                .libraryEvents(store: store)
+                .task { store.bootstrap() }
         }
     }
 }
