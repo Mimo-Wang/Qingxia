@@ -51,7 +51,12 @@ final class GameStore: ObservableObject {
     @Published var visitsPerMove = 300 { didSet { settingsChanged() } }
     @Published var heatmap: HeatmapMode = .none { didSet { settingsChanged() } }
     @Published var reviewMode = true { didSet { cancelMove() } }
-    @Published var liveAnalysis = true { didSet { settingsChanged() } }
+    @Published var liveAnalysis = true {
+        didSet {
+            if liveAnalysis { paused = false }
+            settingsChanged()
+        }
+    }
     @Published var pvLength = 20 { didSet { settingsChanged() } }
     @Published var reportInterval = 0.3 { didSet { settingsChanged() } }
     @Published var blunderThreshold = 3.0
@@ -82,6 +87,7 @@ final class GameStore: ObservableObject {
     private var paused = false
     private var background = false
     private var overheated = false
+    private var needsRestart = false
     private var batchIDs: [UUID] = []
     private var batchDone = Set<Int>()
     private var preferred: [UUID: UUID] = [:]
@@ -338,6 +344,17 @@ extension GameStore {
         let nodes = Dictionary(uniqueKeysWithValues: turns.map { ($0, batchIDs[$0]) })
         submit(path.prefix(end + 1).compactMap(\.move), nodes: nodes)
     }
+    private var engineRules: String {
+        let key = rules.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch key {
+        case "中国", "中国规则", "cn", "chinese": return "chinese"
+        case "日本", "日本规则", "jp", "japanese": return "japanese"
+        case "韩国", "韩国规则", "kr", "korean": return "korean"
+        case "nz", "new zealand": return "new-zealand"
+        case "aga", "tromp-taylor": return key
+        default: return rules
+        }
+    }
     private func submit(_ sequence: [GoMove], nodes: [Int: UUID]) {
         guard let engine, available else { return }
         let payload = sequence.map { move in
@@ -353,7 +370,7 @@ extension GameStore {
         }
         let limit = max(1, visitsPerMove / (reducedBudget ? 2 : 1))
         let id = engine.analyze(
-            moves: payload, initialStones: setup, boardSize: boardSize, komi: komi, rules: rules,
+            moves: payload, initialStones: setup, boardSize: boardSize, komi: komi, rules: engineRules,
             maxVisits: limit, includeOwnership: !isAnalyzingAll && heatmap == .ownership,
             includePolicy: !isAnalyzingAll && heatmap == .policy, turns: nodes.keys.sorted(),
             initialPlayer: tree.initialPlayer == .black ? "B" : "W", pvLength: max(1, pvLength),
@@ -475,6 +492,7 @@ extension GameStore {
         }
     }
     private func releaseResources(_ message: String) {
+        needsRestart = true
         paused = true
         stopEngine()
         logs = []
@@ -485,6 +503,7 @@ extension GameStore {
     func retryEngine() {
         guard !background, !overheated else { return }
         paused = false
+        needsRestart = false
         if observers.isEmpty { bootstrap(); return }
         engineError = nil
         if let url = ModelManager.shared.modelURL { startEngine(url) }
@@ -493,7 +512,7 @@ extension GameStore {
     private func startEngine(_ url: URL) {
         stopEngine()
         clearResults()
-        guard !background, !overheated else { return }
+        guard !background, !overheated, !needsRestart else { return }
         guard let cfg = Bundle.main.url(forResource: "analysis_ipad", withExtension: "cfg") else {
             engineError = "缺少 analysis_ipad.cfg"
             statusText = "配置缺失"
